@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-byo-service-hosts",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Delegates dev servers and long-running services to your own terminal or process host while keeping short jobs inside DSH.",
   "type": "module",
