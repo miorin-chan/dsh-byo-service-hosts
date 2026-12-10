@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
+
+## 0.1.0 — 2026-12-09
+
+- Implement declarative Host Profile configuration, validation, and 4 orthogonal built-in
+  presets (`herdr`, `wezterm`, `tmux`, `pm2`) without preset-specific driver branches.
+- Add active 3-state host availability probing (`active` / `ready` / `unavailable`) without
+  waking cold daemons and workspace-scoped read-only discovery (`discover`) deduplicated against
+  managed leases.
+- Add workspace-scoped `service_list`, `service_ensure`, `service_logs`, `service_stop`, and
+  conditional `service_send` tools plus root-agent standing system-prompt guidance.
+- Add interactive `ServiceLaunchComposer` on `conversation.composer` backed by authenticated
+  SSE/POST proposal brokering (`decisionMode: "ask" | "auto"`), startup readiness verification
+  with abort rollback, and `storageDomain` persistence.
+- Add plugin detail settings panel (`plugins.bundle.config`) using `@miorin/dsh-plugin-knobs-ui`
+  with 8-locale UI copy (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`).

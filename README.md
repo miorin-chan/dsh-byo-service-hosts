@@ -2,19 +2,37 @@
 
 [简体中文](README.zh.md)
 
-Delegates dev servers and long-running services to your own terminal or process host
-while keeping short jobs inside DeepSeek Harness.
+Delegates dev servers, file watchers, and local daemons to your own external Service Host
+(`herdr`, `wezterm`, `tmux`, `pm2`, or custom CLI profiles) while keeping short, bounded
+commands inside DeepSeek Harness.
 
-Requires DeepSeek Harness `0.2.3-alpha.4` (`>=0.2.3-alpha.4 <0.2.4-0`) and
-at least one configured external service host CLI (such as `herdr`, `tmux`, `wezterm`, `pm2`, or `pueue`).
+Requires DeepSeek Harness `0.2.3-alpha.4` (`>=0.2.3-alpha.4 <0.2.4-0`) and at least one
+configured external Service Host CLI.
 
-> Repository scaffolded; built-in host presets and Host runtime tools are currently in design and upcoming implementation. See [DESIGN.md](DESIGN.md) for the product design and boundaries.
+## What it provides
+
+- **Workspace-scoped `service_*` tools** (root agents only): `service_list`, `service_ensure`,
+  `service_logs`, `service_stop`, and `service_send` (registered when at least one enabled host
+  supports interactive PTY input).
+- **Active 3-state host availability probing** (`active` / `ready` / `unavailable`) without
+  waking cold daemons, plus **workspace-scoped read-only discovery** of active unmanaged
+  sessions/tabs inside the current workspace.
+- **Interactive Launch Proposal composer** (`decisionMode: "ask"` by default): every start,
+  restart, or replace opens a pre-filled card where you can edit the service name, host,
+  command, and working directory before launching. Setting `decisionMode: "auto"` accepts the
+  same recommended scheme directly.
+- **Detail settings panel** under **Plugins** > **BYO service hosts** for switching decision
+  mode, preferred host (with live availability refresh), and startup readiness window.
 
 ## Local setup
 
-Run `pnpm install` in this directory to build the bundle, then run `npm run check`
-to verify types, unit tests, and DSH version pins.
-In **Plugins** > **Add plugin**, choose this directory or install it with `install_bundle`.
-The bundle appears as **BYO service hosts** and can be disabled in **Plugins** to unload its registrations cleanly.
+Run `pnpm install` in this directory to install dependencies and build `index.js`, `client.js`,
+and `lib/*.js`, then run `npm run check` to verify unit tests, TypeScript types, build
+freshness, and DSH version pins.
 
-[Product design](DESIGN.md) · [Project documentation](docs/README.md)
+In DeepSeek Harness **Plugins** > **Add plugin**, select this directory or install it via
+`install_bundle`. Disabling the plugin unloads its tools, routes, and UI cleanly without
+stopping services already running in your external hosts.
+
+[Product design](DESIGN.md) · [Implementation guide](docs/IMPLEMENTATION.md) ·
+[Verification](docs/VERIFICATION.md) · [Changelog](CHANGELOG.md)
