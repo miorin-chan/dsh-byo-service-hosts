@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "BYO service hosts",
-    "description": "Delegates dev servers and long-running services to your own terminal or process host while keeping short jobs inside DSH."
+    "description": "Delegates dev servers and long-running services to your own terminal or process host while keeping short jobs inside DSH.",
+    "detail": "docs/DETAIL.md"
   }
 }

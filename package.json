@@ -35,6 +35,8 @@
     "DESIGN.md",
     "CHANGELOG.md",
     "docs/README.md",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
     "docs/IMPLEMENTATION.md",
     "docs/VERIFICATION.md"
   ],
@@ -95,5 +97,17 @@
     "react": "19.3.1",
     "react-test-renderer": "19.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-byo-service-hosts.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-byo-service-hosts#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-byo-service-hosts/issues"
   }
 }
