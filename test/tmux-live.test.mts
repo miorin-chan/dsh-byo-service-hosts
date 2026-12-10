@@ -162,6 +162,9 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
     assert.match(crashed.logs, /CRASH_MARKER_42/)
   } finally {
     await runDirect(['tmux', '-L', socketName, 'kill-server'], tmpdir())
+    if (typeof process.getuid === 'function') {
+      rmSync(join('/tmp', `tmux-${process.getuid()}`, socketName), { force: true })
+    }
     rmSync(ws, { recursive: true, force: true })
     rmSync(otherWs, { recursive: true, force: true })
   }
