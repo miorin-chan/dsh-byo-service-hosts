@@ -87,6 +87,8 @@ export interface HostProfile {
    * 未声明此字段的宿主在 `availabilityProbe` 通过后直接判为 `'active'`（如 `herdr`、`wezterm`）。
    */
   readonly activityProbe?: ActivityProbeSpec
+  /** 可选只读活跃现场列举原语（仅在 `availability === 'active'` 时执行），支持 `tsv` 或 `json` 声明式解析。 */
+  readonly discover?: DiscoverSpec
   readonly spawn: CommandStep & { readonly capture?: HandleCapture }
   readonly afterSpawn: readonly CommandStep[]
   readonly probe: ProbeSpec
@@ -249,6 +251,8 @@ export interface WorkspaceRecord {
 - `availabilityProbe`: `{ argv: ['herdr', 'status', 'server'] }`（主动只读查询后台服务状态，不拉起 TUI；
   通过即 `'active'`）
 - `activityProbe`: 省略（通过 `availabilityProbe` 即判定 `'active'`）
+- `discover`:
+  `{ argv: ['herdr', 'pane', 'list'], parser: { format: 'json', fields: { handle: ['pane_id', 'id'], label: ['label', 'title'], container: ['workspace_id', 'workspace', 'tab_id'], cwd: ['foreground_cwd', 'cwd'], command: ['argv', 'command', 'agent'], status: ['agent_status', 'status'] } } }`
 - `spawn`:
   `{ argv: ['herdr', 'tab', 'create', '--cwd', '{{cwd}}', '--label', '{{title}}', '--no-focus'], capture: { regex: '"pane_id"\\s*:\\s*"([^"]+)"', group: 1 } }`
 - `afterSpawn`: `[{ argv: ['herdr', 'pane', 'run', '{{handle}}', '{{wrappedCommand}}'] }]`
@@ -265,6 +269,8 @@ export interface WorkspaceRecord {
 - `availabilityProbe`: `{ argv: ['tmux', '-V'] }`（主动验证 `tmux` 二进制真实可执行且不启动 server，拦截损坏安装）
 - `activityProbe`: `{ kind: 'command', probe: { argv: ['tmux', 'list-sessions'] } }`（存在运行中会话时判 `'active'`，
   否则不启动 server 并判 `'ready'`）
+- `discover`:
+  `{ argv: ['tmux', 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{session_name}\t#{pane_current_path}\t#{?pane_start_command,#{pane_start_command},#{pane_current_command}}\t#{?pane_dead,dead,running}'], parser: { format: 'tsv', columns: ['handle', 'label', 'container', 'cwd', 'command', 'status'] } }`
 - `spawn`: `{ argv: ['tmux', 'new-session', '-d', '-s', '{{id}}', '-c', '{{cwd}}'] }`（无 `capture`，句柄即 `{{id}}`）
 - `afterSpawn`:
   1. `{ argv: ['tmux', 'set-option', '-t', '{{handle}}', 'remain-on-exit', 'on'] }`（仅作用于当前托管会话，
@@ -285,6 +291,10 @@ export interface WorkspaceRecord {
   `{ argv: ['wezterm', 'cli', '--no-auto-start', 'list', '--format', 'json'] }`（`--no-auto-start` 保证严格只读，
   未打开 WezTerm 窗口时判 `'unavailable'` 而不暗起孤立后台；通过即 `'active'`）
 - `activityProbe`: 省略（通过 `availabilityProbe` 即判定 `'active'`）
+- `discover`:
+  `{ argv: ['wezterm', 'cli', '--no-auto-start', 'list', '--format', 'json'], parser: { format: 'json', fields: { handle: ['pane_id'], label: ['tab_title', 'title'], container: ['workspace'], cwd: ['cwd'], command: ['title'] } } }`
+  （`cwd` 中的 `file://hostname/path` URI 经 `URL.pathname` + `decodeURIComponent` 与 `realpathSync` 归一，
+  规避 `fileURLToPath` 在非空主机名上抛错）
 - `spawn`:
   `{ argv: ['wezterm', 'cli', '--no-auto-start', 'spawn', '--cwd', '{{cwd}}', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '^\\s*(\\d+)\\s*$', group: 1 } }`
 - `afterSpawn`:
@@ -306,6 +316,9 @@ export interface WorkspaceRecord {
   在 `pm2.connect()` 前即退出、绝不提前唤醒 `PM2 God Daemon`）
 - `activityProbe`: `{ kind: 'socket', path: '${PM2_HOME || ~/.pm2}/rpc.sock' }`（检查本地 Unix socket 存在性：
   已存在判 `'active'`，否则判 `'ready'`）
+- `discover`:
+  `{ argv: ['pm2', 'jlist'], parser: { format: 'json', fields: { handle: ['name'], label: ['name'], cwd: ['pm2_env.pm_cwd', 'pm_cwd'], command: ['pm2_env.args', 'pm2_env.pm_exec_path'], status: ['pm2_env.status'] } } }`
+  （仅 `active` 时执行，不唤醒冷态守护进程）
 - `spawn`:
   `{ argv: ['pm2', 'start', '{{shell}}', '--name', '{{id}}', '--cwd', '{{cwd}}', '--interpreter', 'none', '--no-autorestart', '--', '-lc', '{{command}}'] }`
   （禁用默认无限重拉循环，防止启动配置报错被瞬时假 PID 掩盖）
@@ -325,9 +338,10 @@ export interface WorkspaceRecord {
 - 可选扩展挂载：
   - `ctx.inject(['connection'], scope => ...)`：
     注册同源鉴权路由 `/api/byo-service-hosts/proposals/events`（SSE 推送当前待决提案与心跳，
-    同时追踪活跃前端订阅计数）、`/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确
-    认或取消结果）与 `/api/byo-service-hosts/hosts/status`（GET 主动探测全部启用宿主的实时三态可用性，
-    供详情页打开或手动刷新展示 `StateDot`）。
+    同时追踪活跃前端订阅计数）、`/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确认或取消结果）、
+    `/api/byo-service-hosts/hosts/status`（GET 主动探测全部启用宿主的实时三态可用性，供详情页打开或手动刷
+    新展示 `StateDot`）与 `/api/byo-service-hosts/settings`（GET/POST 读取并热更新运行期详情页设置覆写，
+    持久化至 `storageDomain` `meta` 表，无需引入 `@deepseek-ai/schemastery` 运行时打包）。
   - `ctx.inject(['storageDomain'], scope => ...)`：挂载 `byo_service_hosts` 持久化域，停用时执行 `domain.close()`。
   - 可选读取 `ctx.get('approval')`：当会话被显式置于无头 `never` 审批策略且插件处于 `decisionMode: 'ask'` 时，
     直接以不可交互拒绝，避免无头会话无限挂起。
@@ -391,7 +405,7 @@ export interface WorkspaceRecord {
 
 | 工具名 | 必填参数 | 可选参数 | 职责与核心返回 |
 | --- | --- | --- | --- |
-| `service_list` | 无 | `includePreferences`（默认 `true`） | **提案前最小只读探测入口**：零副作用探测各启用宿主可用性，并行探活当前工作区存量租约，返回 `running`、`recentlyExited`、`preferences` 与 `hosts` 可用状态表。 |
+| `service_list` | 无 | `includePreferences`（默认 `true`） | **提案前最小只读探测入口**：零副作用探测各启用宿主三态可用性，并行探活当前工作区存量租约，并在 `active` 宿主上执行可选 `discover` 后默认按当前工作区 `cwd` 过滤，返回 `running`、`recentlyExited`、`discovered`、`hiddenOtherWorkspaceCount`、`preferences` 与 `hosts` 可用状态表。 |
 | `service_ensure` | `name` | `command`, `cwd`, `recommendedHost`, `restart`, `readyPattern`, `readyTimeoutMs` | 若同名同命令已存活且 `!restart`，直接返回 `already_running`；否则经只读探测构建推荐方案，按 `decisionMode` 请求用户确认/修改（或 `auto` 自动代选）后启动并完成观察窗握手，返回最终生效的 `name`、`host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`（用户取消时返回 `cancelled`）。 |
 | `service_logs` | `name` | `lines`（默认 `80`，范围 `1`–`500`） | 非消耗式读取尾部日志快照；服务中途崩溃时仍尽力取回残留死窗格或历史日志，汇报 `stopped` 并清理失效租约。 |
 | `service_stop` | `name` | 无 | 停止指定服务并移除租约（保留 `preferences[name]` 供下次预填参考）。 |
