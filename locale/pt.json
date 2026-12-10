@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hosts de serviços próprios",
+    "description": "Delega servidores de desenvolvimento e serviços contínuos ao seu próprio terminal ou gerenciador de processos, mantendo tarefas curtas no DSH."
+  }
+}

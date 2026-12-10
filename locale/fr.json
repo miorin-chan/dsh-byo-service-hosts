@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hôtes de services personnalisés",
+    "description": "Délègue les serveurs de développement et services persistants à votre terminal ou gestionnaire de processus tout en gardant les tâches courtes dans DSH."
+  }
+}

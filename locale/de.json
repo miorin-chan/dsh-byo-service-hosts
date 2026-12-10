@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Eigene Dienst-Hosts",
+    "description": "Übergibt Dev-Server und langlebige Dienste an eigene Terminal- oder Prozess-Hosts, während kurze Aufgaben in DSH bleiben."
+  }
+}

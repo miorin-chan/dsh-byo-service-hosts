@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <rect x="4.5" y="6.5" width="27" height="23" rx="6.5" fill="url(#dsh-byo-service-hosts-bg)" fill-opacity="0.14" stroke="url(#dsh-byo-service-hosts-stroke)" stroke-width="1.6"/>
+  <path d="M5.5 13H30.5" stroke="url(#dsh-byo-service-hosts-stroke)" stroke-width="1.3" stroke-opacity="0.55"/>
+  <circle cx="9.2" cy="9.8" r="1.15" fill="url(#dsh-byo-service-hosts-stroke)" fill-opacity="0.7"/>
+  <circle cx="12.8" cy="9.8" r="1.15" fill="url(#dsh-byo-service-hosts-stroke)" fill-opacity="0.45"/>
+  <circle cx="26.5" cy="9.8" r="1.8" fill="#22C55E"/>
+  <path d="M9.8 18.2L13.3 21.1L9.8 24" stroke="url(#dsh-byo-service-hosts-stroke)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16.2 24H21.2" stroke="url(#dsh-byo-service-hosts-stroke)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M23.2 21.1H26.8M26.8 21.1L24.8 19.1M26.8 21.1L24.8 23.1" stroke="url(#dsh-byo-service-hosts-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="dsh-byo-service-hosts-bg" x1="6" y1="7" x2="30" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="dsh-byo-service-hosts-stroke" x1="6" y1="7" x2="30" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
+</svg>

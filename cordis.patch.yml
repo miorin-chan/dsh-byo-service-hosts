@@ -1,0 +1,5 @@
+# Activates the bundle. The Host half is inert; the Client half ships through
+# package.json `dsh.client` and carries BYO service hosts.
+- insert:
+    - id: dsh-byo-service-hosts
+      name: '@miorin/dsh-byo-service-hosts'
