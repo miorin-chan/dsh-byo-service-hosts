@@ -34,6 +34,31 @@ function runDirect(argv: readonly string[], cwd: string, timeoutMs = 5_000): Pro
   })
 }
 
+async function waitForPaneReady(socketName: string, sessionName: string, expectedCwd: string): Promise<void> {
+  const deadline = Date.now() + 3_000
+  let lastPath = ''
+  let lastPane = ''
+  while (Date.now() < deadline) {
+    const pathRes = await runDirect(
+      ['tmux', '-L', socketName, 'list-panes', '-t', sessionName, '-F', '#{pane_current_path}'],
+      tmpdir(),
+    )
+    const paneRes = await runDirect(
+      ['tmux', '-L', socketName, 'capture-pane', '-p', '-t', sessionName],
+      tmpdir(),
+    )
+    lastPath = pathRes.stdout.trim()
+    lastPane = paneRes.stdout
+    if (pathRes.exitCode === 0 && lastPath === expectedCwd && paneRes.exitCode === 0 && lastPane.includes('PANE_READY')) {
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error(
+    `tmux pane "${sessionName}" did not settle in ${expectedCwd} within 3000ms (lastPath=${JSON.stringify(lastPath)}, pane=${JSON.stringify(lastPane.trim())})`,
+  )
+}
+
 function createIsolatedTmuxProfile(socketName: string): HostProfile {
   const withSocket = (argv: readonly string[]): readonly string[] =>
     argv[0] === 'tmux' ? ['tmux', '-L', socketName, '-f', '/dev/null', ...argv.slice(1)] : argv
@@ -89,7 +114,7 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
     runner,
     new ServiceStore(),
     { request: async () => { throw new Error('auto mode must not prompt') } },
-    { pollIntervalMs: 100, sendSettleMs: 150, shell: '/bin/sh' },
+    { pollIntervalMs: 100, sendSettleMs: 250, shell: '/bin/sh' },
   )
 
   try {
@@ -99,8 +124,8 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
 
     // 2. Verify Unix socket creation is permitted (gracefully skip only inside restricted sandbox)
     const probeSocket = await runDirect(
-      ['tmux', '-L', socketName, '-f', '/dev/null', 'new-session', '-d', '-s', 'unmanaged-in', '-c', sub, '/bin/sh', '-c', 'sleep 30'],
-      canonWs,
+      ['tmux', '-L', socketName, '-f', '/dev/null', 'new-session', '-d', '-s', 'unmanaged-in', '-c', sub, '/bin/sh', '-c', 'echo PANE_READY; exec sleep 30'],
+      tmpdir(),
     )
     if (probeSocket.exitCode !== 0 && /Operation not permitted|EPERM|Permission denied/i.test(probeSocket.stderr)) {
       t.skip(`sandbox blocks tmux Unix socket creation: ${probeSocket.stderr.trim()}`)
@@ -110,14 +135,18 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
 
     // Also start an unmanaged session in another workspace to verify cwd scoping
     const otherSession = await runDirect(
-      ['tmux', '-L', socketName, '-f', '/dev/null', 'new-session', '-d', '-s', 'unmanaged-out', '-c', canonOther, '/bin/sh', '-c', 'sleep 30'],
-      canonOther,
+      ['tmux', '-L', socketName, '-f', '/dev/null', 'new-session', '-d', '-s', 'unmanaged-out', '-c', canonOther, '/bin/sh', '-c', 'echo PANE_READY; exec sleep 30'],
+      tmpdir(),
     )
     if (otherSession.exitCode !== 0 && /Operation not permitted|EPERM|Permission denied|no server running|lost server/i.test(otherSession.stderr)) {
       t.skip(`sandbox blocks tmux server persistence: ${otherSession.stderr.trim()}`)
       return
     }
     assert.equal(otherSession.exitCode, 0, `unexpected tmux error on second session: ${otherSession.stderr}`)
+
+    const canonSub = realpathSync(sub)
+    await waitForPaneReady(socketName, 'unmanaged-in', canonSub)
+    await waitForPaneReady(socketName, 'unmanaged-out', canonOther)
 
     // 3. Server is now 'active' and workspace discovery exposes only 'unmanaged-in'
     const warmList = await manager.listWorkspace(canonWs)
