@@ -1,55 +1,309 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
+import React from 'react'
+import * as jsxRuntime from 'react/jsx-runtime'
+import TestRenderer, { act } from 'react-test-renderer'
+import type { LaunchDecision, LaunchProposal, RuntimeSettings, HostStatusItem } from '../lib/protocol.js'
 
-/** Capture the module registration the browser module loader would receive. */
-let registration
-globalThis.window = {
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+/** Capture the module registration the DSH browser module loader would receive. */
+let registration: { id: string; factory: (req: (name: string) => unknown) => Record<string, unknown> } | undefined
+;(globalThis as Record<string, unknown>).window = {
   __ModuleLoader__: {
-    load(entry) {
+    load(entry: { id: string; factory: (req: (name: string) => unknown) => Record<string, unknown> }) {
       registration = entry
     },
   },
 }
 await import('../client.js')
 
+assert.ok(registration !== undefined)
 assert.equal(registration.id, '@miorin/dsh-byo-service-hosts')
-const plugin = registration.factory()
 
-/** A minimal host: recorded effects and a locale service with a real dispose. */
-function fakeContext() {
-  const effects = []
-  const registered = new Map()
-  const ctx = {
-    effect(install, label) {
-      const dispose = install()
-      effects.push({ label, dispose })
-      return dispose
-    },
-    locale: {
-      register(namespace, labels) {
-        registered.set(namespace, labels)
-        return () => {
-          registered.delete(namespace)
-        }
+const IconStub = (props: Record<string, unknown>) => React.createElement('svg', props)
+const primitivesStub = {
+  Button: ({ children, icon, ...rest }: Record<string, unknown>) =>
+    React.createElement('button', rest, icon as React.ReactNode, children as React.ReactNode),
+  Input: ({ icon, className, ...rest }: Record<string, unknown>) =>
+    React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', rest)),
+  StateDot: (props: Record<string, unknown>) => React.createElement('span', { 'data-state': props.state }),
+  Tag: ({ children, tone }: Record<string, unknown>) =>
+    React.createElement('span', { 'data-tag-tone': tone }, children as React.ReactNode),
+  SegmentedControl: ({ id, value, options, onChange, disabled }: {
+    id: string
+    value: string
+    options: Array<{ value: string; label: string }>
+    onChange: (next: string) => void
+    disabled?: boolean
+  }) => React.createElement(
+    'div',
+    { role: 'tablist', id },
+    ...options.map(opt => React.createElement(
+      'button',
+      {
+        key: opt.value,
+        type: 'button',
+        role: 'tab',
+        'aria-selected': opt.value === value,
+        disabled,
+        onClick: () => { if (opt.value !== value) onChange(opt.value) },
       },
-    },
-  }
-  return { ctx, effects, registered }
+      opt.label,
+    )),
+  ),
+  Menu: ({ anchor, items, onSelect }: {
+    anchor: React.ReactNode
+    items: Array<{ id: string; label?: string; type?: string }>
+    onSelect: (id: string) => void
+  }) => React.createElement(
+    'div',
+    { 'data-menu': 'true' },
+    anchor,
+    ...items.filter(item => item.type === undefined).map(item =>
+      React.createElement('button', {
+        key: item.id,
+        type: 'button',
+        'data-menu-item': item.id,
+        onClick: () => onSelect(item.id),
+      }, item.label),
+    ),
+  ),
+  IconAlarmClockOutlineMedium: IconStub,
+  IconChevronDownOutlineRegular: IconStub,
+  IconRefreshOutlineRegular: IconStub,
+  IconShieldOutlineMedium: IconStub,
+  IconWindowOutlineMedium: IconStub,
 }
 
-test('declares the services it injects', () => {
-  assert.ok(Array.isArray(plugin.inject), 'inject must be an array')
-  assert.ok(plugin.inject.includes('locale'), 'the skeleton registers locale labels')
-})
+const plugin = registration.factory(mod => {
+  if (mod === 'react') return React
+  if (mod === 'react/jsx-runtime') return jsxRuntime
+  if (mod === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
+  throw new Error(`unexpected client require(${mod})`)
+}) as {
+  inject: string[]
+  apply: (ctx: unknown) => void
+  PendingServiceLaunch: new (
+    proposal: LaunchProposal,
+    submit: (decision: LaunchDecision) => Promise<{ ok: boolean; error?: string }>,
+  ) => { key: string; proposal: LaunchProposal }
+  ServiceLaunchComposer: React.FC<{ matched: unknown; t: (k: string, vars?: Record<string, string>) => string }>
+  SettingsPanel: React.FC<{ view: string; t: (k: string) => string; api?: unknown }>
+}
 
-test('registers its labels and releases them on unload', () => {
-  const { ctx, effects, registered } = fakeContext()
-  plugin.apply(ctx)
+const tStub = (key: string, vars?: Record<string, string>) =>
+  vars ? `${key}:${JSON.stringify(vars)}` : key
 
-  assert.equal(effects.length, 1, 'apply registers exactly one effect to start')
-  assert.ok(registered.has('dsh-byo-service-hosts'), 'locale labels are registered under the plugin id')
-  assert.equal(Object.keys(registered.get('dsh-byo-service-hosts')).length, 8, 'every locale has labels')
+function sampleProposal(): LaunchProposal {
+  return {
+    proposalId: 'p-1',
+    sessionId: 'sess-1',
+    workspacePath: '/tmp/ws',
+    intent: 'start',
+    recommendedName: 'web',
+    recommendedHostId: 'tmux',
+    recommendedCommand: 'pnpm dev',
+    recommendedCwd: '.',
+    candidates: [
+      {
+        id: 'tmux',
+        label: 'tmux',
+        launchMode: 'exec',
+        formSummary: 'Headless terminal session · exec',
+        availability: 'active',
+        available: true,
+        recommended: true,
+      },
+      {
+        id: 'pm2',
+        label: 'PM2',
+        launchMode: 'exec',
+        formSummary: 'Background daemon · exec',
+        availability: 'ready',
+        available: true,
+        recommended: false,
+      },
+      {
+        id: 'herdr',
+        label: 'Herdr',
+        launchMode: 'shell',
+        formSummary: 'Persistent terminal pane · shell',
+        availability: 'unavailable',
+        available: false,
+        unavailableReason: '"herdr" not found on PATH',
+        recommended: false,
+      },
+    ],
+    createdAt: 1000,
+  }
+}
 
-  for (const effect of effects) effect.dispose()
-  assert.equal(registered.has('dsh-byo-service-hosts'), false, 'disposing removes the locale namespace')
+describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel', () => {
+  test('registers locale, composer chain slot, settings slot, and releases cleanly on dispose', () => {
+    assert.deepEqual(plugin.inject, ['locale', 'slots', 'uiSession'])
+    const effects: Array<() => void> = []
+    const locales = new Map<string, Record<string, unknown>>()
+    const registeredSlots = new Map<string, Record<string, unknown>>()
+    const ctx = {
+      effect(install: () => () => void) {
+        const dispose = install()
+        effects.push(dispose)
+        return dispose
+      },
+      locale: {
+        register(ns: string, dict: Record<string, unknown>) {
+          locales.set(ns, dict)
+          return () => { locales.delete(ns) }
+        },
+      },
+      uiSession: {
+        registerPendingInteraction() {
+          return () => () => {}
+        },
+      },
+      slots: {
+        inject(_name: string, fn: () => () => void) { return fn() },
+        register(opts: Record<string, unknown>) {
+          registeredSlots.set(String(opts.name), opts)
+          return () => { registeredSlots.delete(String(opts.name)) }
+        },
+      },
+    }
+
+    plugin.apply(ctx)
+    assert.ok(locales.has('dsh-byo-service-hosts'))
+    assert.equal(Object.keys(locales.get('dsh-byo-service-hosts')!).length, 8)
+    assert.ok(registeredSlots.has('conversation.composer'))
+    assert.ok(registeredSlots.has('plugins.bundle.config'))
+
+    const select = registeredSlots.get('conversation.composer')!.select as (props: { pendingInteraction: unknown }) => unknown
+    const pending = new plugin.PendingServiceLaunch(sampleProposal(), async () => ({ ok: true }))
+    assert.equal(select({ pendingInteraction: pending }), pending)
+    assert.equal(select({ pendingInteraction: { kind: 'other' } }), null)
+
+    for (const dispose of effects) dispose()
+    assert.equal(locales.size, 0)
+    assert.equal(registeredSlots.size, 0)
+  })
+
+  test('ServiceLaunchComposer pre-fills fields, allows editing host/name/command/cwd, blocks unavailable hosts, and submits confirm & cancel', async () => {
+    const submitted: LaunchDecision[] = []
+    const pending = new plugin.PendingServiceLaunch(sampleProposal(), async decision => {
+      submitted.push(decision)
+      return { ok: true }
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, { matched: pending, t: tStub }),
+      )
+    })
+
+    // Unavailable host button is disabled
+    const herdrBtn = renderer.root.find(node => node.type === 'button' && node.props['data-host-id'] === 'herdr')
+    assert.equal(herdrBtn.props.disabled, true)
+
+    // Switch to PM2 and edit name + command + cwd
+    const pm2Btn = renderer.root.find(node => node.type === 'button' && node.props['data-host-id'] === 'pm2')
+    const inputs = renderer.root.findAllByType('input')
+    assert.equal(inputs.length, 3)
+    assert.equal(inputs[0]!.props.value, 'web')
+    assert.equal(inputs[1]!.props.value, '.')
+    assert.equal(inputs[2]!.props.value, 'pnpm dev')
+
+    await act(async () => {
+      pm2Btn.props.onClick()
+      inputs[0]!.props.onChange({ target: { value: 'api-v2' } })
+      inputs[1]!.props.onChange({ target: { value: 'apps/api' } })
+      inputs[2]!.props.onChange({ target: { value: 'node index.js' } })
+    })
+
+    const launchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
+    await act(async () => {
+      launchBtn.props.onClick()
+    })
+
+    assert.deepEqual(submitted, [{
+      proposalId: 'p-1',
+      action: 'confirm',
+      name: 'api-v2',
+      hostId: 'pm2',
+      command: 'node index.js',
+      cwd: 'apps/api',
+    }])
+
+    // Cancel flow on fresh instance
+    const cancelled: LaunchDecision[] = []
+    const pending2 = new plugin.PendingServiceLaunch(sampleProposal(), async decision => {
+      cancelled.push(decision)
+      return { ok: true }
+    })
+    await act(async () => {
+      renderer.update(React.createElement(plugin.ServiceLaunchComposer, { matched: pending2, t: tStub }))
+    })
+    const cancelBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'outline')
+    await act(async () => {
+      cancelBtn.props.onClick()
+    })
+    assert.deepEqual(cancelled, [{ proposalId: 'p-1', action: 'cancel' }])
+    await act(async () => { renderer.unmount() })
+  })
+
+  test('SettingsPanel returns null for card view and loads/persists settings in page view', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(plugin.SettingsPanel, { view: 'card', t: tStub }))
+    })
+    assert.equal(renderer.toJSON(), null)
+    await act(async () => { renderer.unmount() })
+
+    let current: RuntimeSettings = { decisionMode: 'ask', preferredHost: '', readinessWindowMs: 4000 }
+    const hosts: HostStatusItem[] = [{
+      id: 'tmux',
+      label: 'tmux',
+      launchMode: 'exec',
+      formSummary: 'Headless terminal session · exec',
+      availability: 'active',
+      available: true,
+    }]
+    const patches: Array<Partial<RuntimeSettings>> = []
+    const api = {
+      async fetchSettings() { return { settings: current, hosts } },
+      async saveSettings(patch: Partial<RuntimeSettings>) {
+        patches.push(patch)
+        current = { ...current, ...patch }
+        return { settings: current, hosts }
+      },
+      async fetchHostsStatus() { return { hosts } },
+    }
+
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(plugin.SettingsPanel, { view: 'page', t: tStub, api }))
+    })
+
+    const autoTab = renderer.root.find(node => node.type === 'button' && node.props.role === 'tab' && node.children.includes('decisionModeAuto'))
+    await act(async () => {
+      autoTab.props.onClick()
+    })
+    assert.deepEqual(patches[0], { decisionMode: 'auto' })
+
+    const tmuxMenuItem = renderer.root.find(node => node.type === 'button' && node.props['data-menu-item'] === 'tmux')
+    await act(async () => {
+      tmuxMenuItem.props.onClick()
+    })
+    assert.deepEqual(patches[1], { preferredHost: 'tmux' })
+
+    const readinessInput = renderer.root.findByType('input')
+    await act(async () => {
+      readinessInput.props.onChange({ target: { value: '2500' } })
+    })
+    await act(async () => {
+      readinessInput.props.onBlur()
+    })
+    assert.deepEqual(patches[2], { readinessWindowMs: 2500 })
+
+    await act(async () => { renderer.unmount() })
+  })
 })
