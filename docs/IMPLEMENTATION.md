@@ -14,9 +14,9 @@
 | `src/lib/config.ts` | 解析与校验插件配置（`decisionMode`、`preferredHost`、`readinessWindowMs`、`hosts` 覆写与自定义 Profile） | 纯 TypeScript，零宿主依赖 |
 | `src/lib/presets.ts` | 内置 `herdr`、`tmux`、`wezterm`、`pm2` 四套 `HostProfile` 预设与用户配置合并 | 仅依赖 `config.ts` |
 | `src/lib/template.ts` | `argv` 占位符展开、安全 `{{id}}` 清洗（屏蔽 `.` / `:` 等 `tmux` 目标分隔符）、POSIX 单引号转义与跨 shell 退出哨兵封装 | 纯 TypeScript，零 I/O |
-| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行只读 `hostProbe`、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
-| `src/lib/protocol.ts` | Host 与 Client 共享的提案通信协议类型（`LaunchProposal`、`HostCandidate`、`LaunchDecision`、SSE 快照与 POST 负载） | 纯 TypeScript，零 DOM / Node 依赖 |
-| `src/lib/broker.ts` | Host 侧 `LaunchProposalBroker`：管理会话级待决提案、在线客户端计数、中止联动与 `/api/byo-service-hosts/proposals/{events,decide}` 路由处理器 | 仅以 `import type` 引用 `@deepseek-ai/dsh-client-connection` |
+| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行双层主动可用性探测（`availabilityProbe` + `activityProbe`）、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
+| `src/lib/protocol.ts` | Host 与 Client 共享的提案与宿主状态通信协议类型（`LaunchProposal`、`HostCandidate`、`HostAvailability`、`LaunchDecision`、SSE 快照与 POST 负载） | 纯 TypeScript，零 DOM / Node 依赖 |
+| `src/lib/broker.ts` | Host 侧 `LaunchProposalBroker`：管理会话级待决提案、在线客户端计数、中止联动，以及 `/api/byo-service-hosts/proposals/{events,decide}` 与 `/api/byo-service-hosts/hosts/status` 路由处理器 | 仅以 `import type` 引用 `@deepseek-ai/dsh-client-connection` |
 | `src/lib/store.ts` | 基于 `ctx.storageDomain` 的工作区软租约与最近偏好历史写穿缓存（域未就绪时回落内存并记单次告警） | 仅以 `import type` 引用 `@deepseek-ai/dsh-storage-domain` |
 | `src/lib/manager.ts` | 按 `(workspaceKey, serviceName)` 串行化的异步互斥锁、只读宿主探测、推荐方案生成、`ask`/`auto` 决策路由、观察窗轮询握手与取消回收 | 组合 `presets.ts`、`driver.ts`、`broker.ts`、`store.ts` |
 | `src/lib/tools.ts` | `service_list`、`service_ensure`、`service_logs`、`service_stop` 与可选 `service_send` 的 `ToolDefinition` 与 `output.render` | 仅以 `import type` 引用 `@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` |
@@ -56,6 +56,13 @@ export interface ProbeSpec {
   readonly timeoutMs?: number
 }
 
+export type HostAvailability = 'active' | 'ready' | 'unavailable'
+
+/** 在 `availabilityProbe` 通过后，进一步区分宿主机上是否已有活跃守护/会话的轻量检查。 */
+export type ActivityProbeSpec =
+  | { readonly kind: 'command'; readonly probe: ProbeSpec }
+  | { readonly kind: 'socket'; readonly path: string }
+
 /** 一个外部服务宿主的声明式驱动定义。 */
 export interface HostProfile {
   readonly id: string
@@ -63,7 +70,7 @@ export interface HostProfile {
   /** 面向方案卡展示的短形态说明，如 `持久终端窗格 · shell`、`后台守护进程 · exec`。 */
   readonly formSummary: string
   readonly enabled: boolean
-  /** 用于可用性探测的可执行文件名或路径（经 `ctx.subprocess.resolveExecutable` 解析）。 */
+  /** 用于定位可执行文件的命令名或路径（经 `ctx.subprocess.resolveExecutable` 解析）。 */
   readonly cli: string
   readonly launchMode: LaunchMode
   /** `shell` 模式下是否用逐租约随机数哨兵包裹命令以精确判定退出与退出码。 */
@@ -71,10 +78,15 @@ export interface HostProfile {
   /** 在重新启动陈旧死槽位前，先以 `ignoreFailure: true` 执行一次 `stop` 清理同名残留。 */
   readonly cleanupBeforeSpawn: boolean
   /**
-   * 严格只读且零派生副作用的宿主可达性检查（如 WezTerm `--no-auto-start` 或 Herdr `status server`）。
-   * 按需自启型宿主（`tmux`、`pm2`）省略此字段，提案前仅检查可执行文件存在，绝不提前唤醒守护进程。
+   * 主动、无副作用的可用性探针（自定义 Profile 缺省回退 `{ argv: [cli, '--version'] }`）。
+   * 实际执行以验证二进制与运行前提真实可用（规避 `mise`/`nvm` 失效垫片），且绝不唤醒未启动的守护进程。
    */
-  readonly hostProbe?: ProbeSpec
+  readonly availabilityProbe: ProbeSpec
+  /**
+   * 可选活跃态检查：仅在 `availabilityProbe` 通过后执行，用于区分 `'active'`（当前已有活跃守护/会话）与 `'ready'`（冷待命按需自启）。
+   * 未声明此字段的宿主在 `availabilityProbe` 通过后直接判为 `'active'`（如 `herdr`、`wezterm`）。
+   */
+  readonly activityProbe?: ActivityProbeSpec
   readonly spawn: CommandStep & { readonly capture?: HandleCapture }
   readonly afterSpawn: readonly CommandStep[]
   readonly probe: ProbeSpec
@@ -106,6 +118,9 @@ export interface HostCandidate {
   readonly label: string
   readonly launchMode: LaunchMode
   readonly formSummary: string
+  /** 三态主动探测结果：`'active'`（已活跃运行）、`'ready'`（已安装可按需自启）或 `'unavailable'`。 */
+  readonly availability: HostAvailability
+  /** `availability !== 'unavailable'` 的派生便捷字段。 */
   readonly available: boolean
   readonly unavailableReason?: string
   readonly recommended: boolean
@@ -231,7 +246,9 @@ export interface WorkspaceRecord {
 
 - `cli`: `'herdr'` · `formSummary`: `'持久终端窗格 · shell'` · `launchMode`: `'shell'` · `exitSentinel`:
   `true` · `cleanupBeforeSpawn`: `false`
-- `hostProbe`: `{ argv: ['herdr', 'status', 'server'] }`（只读查询后台服务状态，不拉起 TUI）
+- `availabilityProbe`: `{ argv: ['herdr', 'status', 'server'] }`（主动只读查询后台服务状态，不拉起 TUI；
+  通过即 `'active'`）
+- `activityProbe`: 省略（通过 `availabilityProbe` 即判定 `'active'`）
 - `spawn`:
   `{ argv: ['herdr', 'tab', 'create', '--cwd', '{{cwd}}', '--label', '{{title}}', '--no-focus'], capture: { regex: '"pane_id"\\s*:\\s*"([^"]+)"', group: 1 } }`
 - `afterSpawn`: `[{ argv: ['herdr', 'pane', 'run', '{{handle}}', '{{wrappedCommand}}'] }]`
@@ -245,8 +262,9 @@ export interface WorkspaceRecord {
 
 - `cli`: `'tmux'` · `formSummary`: `'无头终端会话 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
   `false` · `cleanupBeforeSpawn`: `true`
-- `hostProbe`: 无（提案前只执行 `resolveExecutable('tmux')`，零子进程派生；
-  用户确认选中后再由 `tmux new-session -d` 按需自启 server）
+- `availabilityProbe`: `{ argv: ['tmux', '-V'] }`（主动验证 `tmux` 二进制真实可执行且不启动 server，拦截损坏安装）
+- `activityProbe`: `{ kind: 'command', probe: { argv: ['tmux', 'list-sessions'] } }`（存在运行中会话时判 `'active'`，
+  否则不启动 server 并判 `'ready'`）
 - `spawn`: `{ argv: ['tmux', 'new-session', '-d', '-s', '{{id}}', '-c', '{{cwd}}'] }`（无 `capture`，句柄即 `{{id}}`）
 - `afterSpawn`:
   1. `{ argv: ['tmux', 'set-option', '-t', '{{handle}}', 'remain-on-exit', 'on'] }`（仅作用于当前托管会话，
@@ -263,9 +281,10 @@ export interface WorkspaceRecord {
 
 - `cli`: `'wezterm'` · `formSummary`: `'GUI 终端标签页 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
   `false` · `cleanupBeforeSpawn`: `false`
-- `hostProbe`:
+- `availabilityProbe`:
   `{ argv: ['wezterm', 'cli', '--no-auto-start', 'list', '--format', 'json'] }`（`--no-auto-start` 保证严格只读，
-  未打开 WezTerm 窗口时直接标为不可用而不暗起孤立后台）
+  未打开 WezTerm 窗口时判 `'unavailable'` 而不暗起孤立后台；通过即 `'active'`）
+- `activityProbe`: 省略（通过 `availabilityProbe` 即判定 `'active'`）
 - `spawn`:
   `{ argv: ['wezterm', 'cli', '--no-auto-start', 'spawn', '--cwd', '{{cwd}}', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '^\\s*(\\d+)\\s*$', group: 1 } }`
 - `afterSpawn`:
@@ -283,9 +302,10 @@ export interface WorkspaceRecord {
 
 - `cli`: `'pm2'` · `formSummary`: `'后台守护进程 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
   `false` · `cleanupBeforeSpawn`: `true`
-- `hostProbe`: 无（提案前只执行 `resolveExecutable('pm2')`，
-  绝不提前运行 `pm2` CLI 以免在用户未选中 `pm2` 时悄悄拉起 `PM2 God Daemon`；
-  仅在 `leases` 中已有 `pm2` 租约时才对该 `handle` 探活）
+- `availabilityProbe`: `{ argv: ['pm2', '--help'] }`（主动验证 `pm2` CLI 及 Node 垫片真实可执行，
+  在 `pm2.connect()` 前即退出、绝不提前唤醒 `PM2 God Daemon`）
+- `activityProbe`: `{ kind: 'socket', path: '${PM2_HOME || ~/.pm2}/rpc.sock' }`（检查本地 Unix socket 存在性：
+  已存在判 `'active'`，否则判 `'ready'`）
 - `spawn`:
   `{ argv: ['pm2', 'start', '{{shell}}', '--name', '{{id}}', '--cwd', '{{cwd}}', '--interpreter', 'none', '--no-autorestart', '--', '-lc', '{{command}}'] }`
   （禁用默认无限重拉循环，防止启动配置报错被瞬时假 PID 掩盖）
@@ -305,7 +325,9 @@ export interface WorkspaceRecord {
 - 可选扩展挂载：
   - `ctx.inject(['connection'], scope => ...)`：
     注册同源鉴权路由 `/api/byo-service-hosts/proposals/events`（SSE 推送当前待决提案与心跳，
-    同时追踪活跃前端订阅计数）与 `/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确认或取消结果）。
+    同时追踪活跃前端订阅计数）、`/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确
+    认或取消结果）与 `/api/byo-service-hosts/hosts/status`（GET 主动探测全部启用宿主的实时三态可用性，
+    供详情页打开或手动刷新展示 `StateDot`）。
   - `ctx.inject(['storageDomain'], scope => ...)`：挂载 `byo_service_hosts` 持久化域，停用时执行 `domain.close()`。
   - 可选读取 `ctx.get('approval')`：当会话被显式置于无头 `never` 审批策略且插件处于 `decisionMode: 'ask'` 时，
     直接以不可交互拒绝，避免无头会话无限挂起。
@@ -340,12 +362,14 @@ export interface WorkspaceRecord {
    若 `ctx.workingDirectory.environment(exec.agent.session)` 为非本地环境则直接报错。
    用户或模型传入的相对 `cwd` 必须经 `resolve` + `relative` 校验落在工作区根内。
 2. **推荐默认项生成规则**（`ask` 与 `auto` 共用同一份函数 `buildLaunchProposal()`）：
-   - 对全部启用的 `HostProfile` 并行做零副作用只读探测（`resolveExecutable` + 可选 `hostProbe`），
-     生成 `candidates` 列表。
+   - 对全部启用的 `HostProfile` 并行执行双层主动探测（`resolveExecutable` → `availabilityProbe` → 可
+     选 `activityProbe`），
+     生成带三态 `availability: 'active' | 'ready' | 'unavailable'` 的 `candidates` 列表。
    - **默认名称**：优先采用模型传入的 `name`（若存在同命令的历史偏好且模型未显式区别命名，也可在描述中提示）。
-   - **默认宿主选中顺序**：`args.recommendedHost`（若已指定且可用） → 工作区历史 `preferences[name].hostId`（若可用） →
-     用户设置的 `config.preferredHost`（若可用） → `candidates` 中按 `['herdr', 'wezterm', 'tmux', 'pm2', ...custom]`
-     顺序首个 `available: true` 的宿主。
+   - **默认宿主选中顺序**：`args.recommendedHost`（若已指定且 `available`） → 工作区历史 `preferences[name].hostId`
+     （若 `available`） → 用户设置的 `config.preferredHost`（若 `available`） → `candidates`
+     中**优先首个 `availability === 'active'`（当前活跃运行）的宿主**，再其次首个 `availability === 'ready'`（已安
+     装待命）的宿主（同档内按 `['herdr', 'wezterm', 'tmux', 'pm2', ...custom]` 顺序）；`unavailable` 宿主永不入选。
    - **默认命令与子目录**：优先取模型本次传入的 `command` / `cwd`，省略时回落至工作区 `preferences[name]` 的上次记录。
 3. **决策路由**：
    - `decisionMode === 'auto'`：直接将上述默认推荐项转为 `LaunchDecision(action: 'confirm')`（若
@@ -382,7 +406,8 @@ export interface WorkspaceRecord {
    - `broker.test.mts`：SSE 提案广播、用户修改 `name`/`hostId`/`command`/`cwd` 后校验回传、取消拒绝、
      中止信号撤回提案、无活跃前端订阅时 fail-closed。
    - `manager.test.mts`：使用 `FakeSubprocess`、`FakeBroker`、
-     `FakeStorageDomain` 验证提案前只读探测零派生副作用（不唤醒 `pm2`/`tmux`）、
+     `FakeStorageDomain` 验证双层主动可用性探测（含失效 shim 被 `availabilityProbe` 拦截、
+     不唤醒 `pm2`/`tmux` 守护进程、以及 `active` 宿主优先于 `ready` 宿主被默认推荐与 `auto` 采纳）、
      `ask` 改名换宿主按实值启动并写入 `preferences`、`auto` 自动代选同一推荐方案、四大预设完整命令序列、
      跨会话幂等复用、外部手动关停/延迟崩溃取日志、观察窗秒崩与中途取消回收及并发串行化。
    - `host.test.mts` 与 `client.test.mts`：根会话/子代理工具隔离、`systemPrompt.section` 路由与只读探测指引、
