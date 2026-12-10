@@ -1,7 +1,7 @@
 # 实现说明
 
 本文定义 `@miorin/dsh-byo-service-hosts` 的模块分层、数据结构、四大内置预设模板、
-DSH `0.2.3-alpha.4` 宿主绑定与验证方案。
+交互式启动方案桥接、DSH `0.2.3-alpha.4` 服务绑定与验证方案。
 产品目标与验收标准见 [产品设计](../DESIGN.md)。
 
 ## 模块分层与构建边界
@@ -11,15 +11,18 @@ DSH `0.2.3-alpha.4` 宿主绑定与验证方案。
 
 | 模块路径 | 职责 | 依赖边界 |
 | --- | --- | --- |
-| `src/lib/config.ts` | 解析与校验插件配置（`defaultHost`、`adHocApproval`、`readinessWindowMs`、`hosts` 覆盖与自定义 Profile） | 纯 TypeScript，零宿主依赖 |
+| `src/lib/config.ts` | 解析与校验插件配置（`decisionMode`、`preferredHost`、`readinessWindowMs`、`hosts` 覆写与自定义 Profile） | 纯 TypeScript，零宿主依赖 |
 | `src/lib/presets.ts` | 内置 `herdr`、`tmux`、`wezterm`、`pm2` 四套 `HostProfile` 预设与用户配置合并 | 仅依赖 `config.ts` |
 | `src/lib/template.ts` | `argv` 占位符展开、安全 `{{id}}` 清洗（屏蔽 `.` / `:` 等 `tmux` 目标分隔符）、POSIX 单引号转义与跨 shell 退出哨兵封装 | 纯 TypeScript，零 I/O |
-| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行 `hostProbe`、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
-| `src/lib/store.ts` | 基于 `ctx.storageDomain` 的工作区软租约与已批准服务目录写穿缓存（域未就绪时回落内存并记单次告警） | 仅以 `import type` 引用 `@deepseek-ai/dsh-storage-domain` |
-| `src/lib/manager.ts` | 按 `(workspaceKey, serviceName)` 串行化的异步互斥锁、宿主自动探测、幂等预检、审批门禁、观察窗轮询握手与取消回收 | 组合 `presets.ts`、`driver.ts`、`store.ts` |
-| `src/lib/tools.ts` | `service_ensure`、`service_logs`、`service_stop`、`service_list` 与可选 `service_send` 的 `ToolDefinition` 与 `output.render` | 仅以 `import type` 引用 `@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` |
-| `src/host/index.ts` | Cordis Host 入口：注册根会话工具、`agent.ctx.systemPrompt.section` 路由指引与可选 `storageDomain` 生命周期 | 仅以 `import type` 引用 DSH Host 类型包 |
-| `src/client/index.tsx` | 轻量插件详情页配置（`plugins.bundle.config` + `configForms` + 构建期内联的 `@miorin/dsh-plugin-knobs-ui`） | 外置 `react` 与 `@deepseek-ai/*` |
+| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行只读 `hostProbe`、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
+| `src/lib/protocol.ts` | Host 与 Client 共享的提案通信协议类型（`LaunchProposal`、`HostCandidate`、`LaunchDecision`、SSE 快照与 POST 负载） | 纯 TypeScript，零 DOM / Node 依赖 |
+| `src/lib/broker.ts` | Host 侧 `LaunchProposalBroker`：管理会话级待决提案、在线客户端计数、中止联动与 `/api/byo-service-hosts/proposals/{events,decide}` 路由处理器 | 仅以 `import type` 引用 `@deepseek-ai/dsh-client-connection` |
+| `src/lib/store.ts` | 基于 `ctx.storageDomain` 的工作区软租约与最近偏好历史写穿缓存（域未就绪时回落内存并记单次告警） | 仅以 `import type` 引用 `@deepseek-ai/dsh-storage-domain` |
+| `src/lib/manager.ts` | 按 `(workspaceKey, serviceName)` 串行化的异步互斥锁、只读宿主探测、推荐方案生成、`ask`/`auto` 决策路由、观察窗轮询握手与取消回收 | 组合 `presets.ts`、`driver.ts`、`broker.ts`、`store.ts` |
+| `src/lib/tools.ts` | `service_list`、`service_ensure`、`service_logs`、`service_stop` 与可选 `service_send` 的 `ToolDefinition` 与 `output.render` | 仅以 `import type` 引用 `@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` |
+| `src/host/index.ts` | Cordis Host 入口：注册根会话工具、`agent.ctx.systemPrompt.section` 路由与只读探测指引，以及可选 `connection` / `storageDomain` 挂载 | 仅以 `import type` 引用 DSH Host 类型包 |
+| `src/client/launch-composer.tsx` | 会话底部 `conversation.composer` 单屏预填启动方案卡（原生 `Input`、宿主形态选择与 `StateDot`、`Enter`/`Esc` 快捷键） | 外置 `react` 与 `@deepseek-ai/*` |
+| `src/client/index.tsx` | Client 入口：订阅 `/api/byo-service-hosts/proposals/events`，经 `ctx.uiSession.registerPendingInteraction` 发布待决提案并挂载 `conversation.composer` 与 `plugins.bundle.config` 设置行（内联 `@miorin/dsh-plugin-knobs-ui`） | 外置 `react` 与 `@deepseek-ai/*` |
 
 ## 核心数据结构
 
@@ -27,7 +30,7 @@ DSH `0.2.3-alpha.4` 宿主绑定与验证方案。
 
 ```ts
 export type LaunchMode = 'exec' | 'shell'
-export type AdHocApprovalPolicy = 'ask-and-remember' | 'ask-once' | 'catalog-only'
+export type DecisionMode = 'ask' | 'auto'
 
 /** 单条无 shell `argv` 执行步骤。 */
 export interface CommandStep {
@@ -57,6 +60,8 @@ export interface ProbeSpec {
 export interface HostProfile {
   readonly id: string
   readonly label: string
+  /** 面向方案卡展示的短形态说明，如 `持久终端窗格 · shell`、`后台守护进程 · exec`。 */
+  readonly formSummary: string
   readonly enabled: boolean
   /** 用于可用性探测的可执行文件名或路径（经 `ctx.subprocess.resolveExecutable` 解析）。 */
   readonly cli: string
@@ -65,7 +70,10 @@ export interface HostProfile {
   readonly exitSentinel: boolean
   /** 在重新启动陈旧死槽位前，先以 `ignoreFailure: true` 执行一次 `stop` 清理同名残留。 */
   readonly cleanupBeforeSpawn: boolean
-  /** 可选宿主可达性检查（如 WezTerm GUI 或 Herdr 守护进程是否已运行）；无头自启宿主省略。 */
+  /**
+   * 严格只读且零派生副作用的宿主可达性检查（如 WezTerm `--no-auto-start` 或 Herdr `status server`）。
+   * 按需自启型宿主（`tmux`、`pm2`）省略此字段，提案前仅检查可执行文件存在，绝不提前唤醒守护进程。
+   */
   readonly hostProbe?: ProbeSpec
   readonly spawn: CommandStep & { readonly capture?: HandleCapture }
   readonly afterSpawn: readonly CommandStep[]
@@ -79,9 +87,10 @@ export interface HostProfile {
 }
 
 export interface ByoServiceHostsConfig {
-  /** `'auto'` 或显式指定的 `HostProfile.id`。 */
-  readonly defaultHost: 'auto' | string
-  readonly adHocApproval: AdHocApprovalPolicy
+  /** `'ask'`（默认）每次启动请求用户确认/修改方案；`'auto'` 自动替用户采纳推荐默认方案。 */
+  readonly decisionMode: DecisionMode
+  /** 可选首选宿主 ID；可用时在生成推荐方案时优先作为默认选中项。 */
+  readonly preferredHost?: string
   /** 默认启动就绪观察窗（毫秒，默认 4_000，范围 500–30_000）。 */
   readonly readinessWindowMs: number
   /** 内置预设与用户自定义合并后的宿主列表。 */
@@ -89,10 +98,56 @@ export interface ByoServiceHostsConfig {
 }
 ```
 
+### 启动方案提案协议（Host ↔ Client）
+
+```ts
+export interface HostCandidate {
+  readonly id: string
+  readonly label: string
+  readonly launchMode: LaunchMode
+  readonly formSummary: string
+  readonly available: boolean
+  readonly unavailableReason?: string
+  readonly recommended: boolean
+}
+
+export interface LaunchProposal {
+  readonly proposalId: string
+  readonly sessionId: string
+  readonly workspacePath: string
+  /** 本次是首次启动、重启还是替换已有命令。 */
+  readonly intent: 'start' | 'restart' | 'replace'
+  /** 预填进名称输入框的推荐服务短名。 */
+  readonly recommendedName: string
+  /** 预选的推荐宿主 ID（若无可用宿主则为 undefined，卡片提示原因且禁用确认）。 */
+  readonly recommendedHostId?: string
+  /** 预填进命令输入框的推荐命令。 */
+  readonly recommendedCommand: string
+  /** 预填进目录输入框的相对工作区子路径（工作区根为 `'.'`）。 */
+  readonly recommendedCwd: string
+  readonly candidates: readonly HostCandidate[]
+  readonly createdAt: number
+}
+
+export type LaunchDecision =
+  | {
+      readonly proposalId: string
+      readonly action: 'confirm'
+      readonly name: string
+      readonly hostId: string
+      readonly command: string
+      readonly cwd: string
+    }
+  | {
+      readonly proposalId: string
+      readonly action: 'cancel'
+      readonly reason?: string
+    }
+```
+
 ### 持久化状态（`storageDomain`）
 
-工作区状态以纯对象字面量声明给 `ctx.storageDomain.open(domainSpec)`（复用 `dsh-acp-agents` 的零运行时
-`@deepseek-ai/*` 导入模式）：
+工作区状态以纯对象字面量声明给 `ctx.storageDomain.open(domainSpec)`（零运行时 `@deepseek-ai/*` 导入）：
 
 - 域名：`byo_service_hosts`，`version: 1`，`layout: 'per-record'`，`invalidRecords: 'backup-and-skip'`。
 - 表：`workspaces`，
@@ -111,24 +166,25 @@ export interface ServiceLease {
   readonly startedAt: number
 }
 
-export interface ApprovedService {
+/** 该工作区上次经用户确认（或 auto 采纳）启动的偏好记录，仅用于下次预填默认推荐。 */
+export interface ServicePreference {
   readonly name: string
+  readonly hostId: string
   readonly command: string
   /** 相对工作区根的规范子路径（工作区根本身为 `'.'`）。 */
   readonly cwdSubpath: string
-  readonly approvedAt: number
+  readonly updatedAt: number
 }
 
 export interface WorkspaceRecord {
   readonly workspacePath: string
   readonly leases: Readonly<Record<string, ServiceLease>>
-  readonly approved: Readonly<Record<string, ApprovedService>>
+  readonly preferences: Readonly<Record<string, ServicePreference>>
 }
 ```
 
-**安全不变量**：
-`approved` 目录只写入经 `ctx.approval.request(...) === 'allowed-once'` 放行（或用户在插件配置中显式静态配置）的条目，
-绝不读取工作区仓库内的任意配置文件来跳过审批。
+**安全不变量**：`preferences` 仅用于生成更贴合习惯的默认推荐值，绝不在 `decisionMode: 'ask'` 下跳过启动方案确认卡；
+插件也绝不自动读取克隆仓库内的任意文件来免除确认。
 
 ## 占位符展开与跨 Shell 退出哨兵
 
@@ -143,7 +199,7 @@ export interface WorkspaceRecord {
 | `{{title}}` | 面向人类界面的短标题 `<workspaceBase>:<name>`（用于 `herdr` / `wezterm` 标签页命名）。 |
 | `{{cwd}}` | 经校验落在工作区根内的绝对工作目录路径。 |
 | `{{shell}}` | 用户登录 shell 可执行路径（`process.env.SHELL` 优先，缺省回退 `/bin/sh`）。 |
-| `{{command}}` | 模型或目录提供的原始启动命令文本。 |
+| `{{command}}` | 用户最终确认（或 `auto` 采纳）的启动命令文本。 |
 | `{{wrappedCommand}}` | `shell` 模式且 `exitSentinel: true` 时包裹退出哨兵后的单行命令；否则等价于 `{{command}}`。 |
 | `{{handle}}` | 宿主分配句柄或确定性 `{{id}}`。 |
 | `{{lines}}` | 请求读取的尾部日志行数（整型字符串，`1`–`500`）。 |
@@ -167,14 +223,15 @@ export interface WorkspaceRecord {
   再读取最近日志匹配 `/\[dsh-exit:<nonce>:(\d+)\]/`；一旦匹配即判定 `alive: false` 并带出 `exitCode`。
 - `driver.logs()` 返回前自动过滤所有匹配 `/^\[dsh-exit:[0-9a-f]{16}:\d+\]$/` 的内部哨兵行，不污染模型上下文。
 
-## 四大内置预设的精确契约
+## 四大内置预设的精确契约与零副作用探测
 
 以下四套预设均使用同一 `HostProfile` 数据结构，驱动层不包含按 `profile.id` 分支的硬编码逻辑：
 
 ### 1. `herdr`（Agent 原生持久终端工作区）
 
-- `cli`: `'herdr'` · `launchMode`: `'shell'` · `exitSentinel`: `true` · `cleanupBeforeSpawn`: `false`
-- `hostProbe`: `{ argv: ['herdr', 'pane', 'list'] }`
+- `cli`: `'herdr'` · `formSummary`: `'持久终端窗格 · shell'` · `launchMode`: `'shell'` · `exitSentinel`:
+  `true` · `cleanupBeforeSpawn`: `false`
+- `hostProbe`: `{ argv: ['herdr', 'status', 'server'] }`（只读查询后台服务状态，不拉起 TUI）
 - `spawn`:
   `{ argv: ['herdr', 'tab', 'create', '--cwd', '{{cwd}}', '--label', '{{title}}', '--no-focus'], capture: { regex: '"pane_id"\\s*:\\s*"([^"]+)"', group: 1 } }`
 - `afterSpawn`: `[{ argv: ['herdr', 'pane', 'run', '{{handle}}', '{{wrappedCommand}}'] }]`
@@ -186,12 +243,14 @@ export interface WorkspaceRecord {
 
 ### 2. `tmux`（无头 TUI 复用器基线）
 
-- `cli`: `'tmux'` · `launchMode`: `'exec'` · `exitSentinel`: `false` · `cleanupBeforeSpawn`: `true`
-- `hostProbe`: 无（`tmux new-session -d` 无需预开客户端即可无头自启 server，仅需 `resolveExecutable('tmux')`）
+- `cli`: `'tmux'` · `formSummary`: `'无头终端会话 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
+  `false` · `cleanupBeforeSpawn`: `true`
+- `hostProbe`: 无（提案前只执行 `resolveExecutable('tmux')`，零子进程派生；
+  用户确认选中后再由 `tmux new-session -d` 按需自启 server）
 - `spawn`: `{ argv: ['tmux', 'new-session', '-d', '-s', '{{id}}', '-c', '{{cwd}}'] }`（无 `capture`，句柄即 `{{id}}`）
 - `afterSpawn`:
   1. `{ argv: ['tmux', 'set-option', '-t', '{{handle}}', 'remain-on-exit', 'on'] }`（仅作用于当前托管会话，
-     不改动全局 `-g`，防止毫秒级秒崩瞬间销毁窗格导致抓不到日志）
+     不改动全局 `-g`，确保毫秒级秒崩也完整保留现场供 `capture-pane` 与人工排查）
   2. `{ argv: ['tmux', 'respawn-pane', '-k', '-t', '{{handle}}', '{{shell}}', '-lc', '{{command}}'] }`（零
      `send-keys` 转义风险，进程退出时 `#{pane_dead}` 立即置 `1`）
 - `probe`: `{ argv: ['tmux', 'list-panes', '-t', '{{handle}}', '-F', '#{pane_dead}'], stdoutRegex: '^0$' }`
@@ -202,9 +261,11 @@ export interface WorkspaceRecord {
 
 ### 3. `wezterm`（桌面 GUI 终端 CLI 直控）
 
-- `cli`: `'wezterm'` · `launchMode`: `'exec'` · `exitSentinel`: `false` · `cleanupBeforeSpawn`: `false`
-- `hostProbe`: `{ argv: ['wezterm', 'cli', '--no-auto-start', 'list', '--format', 'json'] }`（避免未打开
-  GUI 时暗起不可见的孤立 mux 后台）
+- `cli`: `'wezterm'` · `formSummary`: `'GUI 终端标签页 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
+  `false` · `cleanupBeforeSpawn`: `false`
+- `hostProbe`:
+  `{ argv: ['wezterm', 'cli', '--no-auto-start', 'list', '--format', 'json'] }`（`--no-auto-start` 保证严格只读，
+  未打开 WezTerm 窗口时直接标为不可用而不暗起孤立后台）
 - `spawn`:
   `{ argv: ['wezterm', 'cli', '--no-auto-start', 'spawn', '--cwd', '{{cwd}}', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '^\\s*(\\d+)\\s*$', group: 1 } }`
 - `afterSpawn`:
@@ -220,8 +281,11 @@ export interface WorkspaceRecord {
 
 ### 4. `pm2`（无窗格后台守护进程）
 
-- `cli`: `'pm2'` · `launchMode`: `'exec'` · `exitSentinel`: `false` · `cleanupBeforeSpawn`: `true`
-- `hostProbe`: 无（仅检查 `resolveExecutable('pm2')`）
+- `cli`: `'pm2'` · `formSummary`: `'后台守护进程 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
+  `false` · `cleanupBeforeSpawn`: `true`
+- `hostProbe`: 无（提案前只执行 `resolveExecutable('pm2')`，
+  绝不提前运行 `pm2` CLI 以免在用户未选中 `pm2` 时悄悄拉起 `PM2 God Daemon`；
+  仅在 `leases` 中已有 `pm2` 租约时才对该 `handle` 探活）
 - `spawn`:
   `{ argv: ['pm2', 'start', '{{shell}}', '--name', '{{id}}', '--cwd', '{{cwd}}', '--interpreter', 'none', '--no-autorestart', '--', '-lc', '{{command}}'] }`
   （禁用默认无限重拉循环，防止启动配置报错被瞬时假 PID 掩盖）
@@ -232,74 +296,103 @@ export interface WorkspaceRecord {
 - `send`: `undefined`
 - `locationHint`: `'pm2 · app {{handle}} (pm2 monit / pm2 logs {{handle}})'`
 
-## DSH `0.2.3-alpha.4` 服务绑定与运行不变量
+## DSH `0.2.3-alpha.4` 服务绑定与交互桥接
 
-### 宿主依赖与根会话门控
+### Host 入口与根会话门控
 
 - Host 顶层导出：`export const name = 'dsh-byo-service-hosts'`，
-  `export const inject = ['tools', 'subprocess', 'workingDirectory', 'approval', 'agents', 'systemPrompt']`；
-  持久化存储经可选 `ctx.inject(['storageDomain'], scope => ...)` 挂载，确保无存储域的极简环境也能降级运行。
-- 根会话门控沿用工作区 `dsh-next-actions` 模式：监听 `agent/created` 与 `agent/disposed` 并遍历 `ctx.agents.list()`，
-  仅对 `agent.session.header.origin !== 'subagent'` 的根会话放入 `allowed` 集合，
-  通过 `ctx.tools.include(registry)` 暴露工具，
-  并在 `agent.ctx.effect` 中经 `agent.ctx.systemPrompt.section` 注入简短静态路由提示（前缀稳定，不破坏 KV Cache）。
+  `export const inject = ['tools', 'subprocess', 'workingDirectory', 'agents', 'systemPrompt']`。
+- 可选扩展挂载：
+  - `ctx.inject(['connection'], scope => ...)`：
+    注册同源鉴权路由 `/api/byo-service-hosts/proposals/events`（SSE 推送当前待决提案与心跳，
+    同时追踪活跃前端订阅计数）与 `/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确认或取消结果）。
+  - `ctx.inject(['storageDomain'], scope => ...)`：挂载 `byo_service_hosts` 持久化域，停用时执行 `domain.close()`。
+  - 可选读取 `ctx.get('approval')`：当会话被显式置于无头 `never` 审批策略且插件处于 `decisionMode: 'ask'` 时，
+    直接以不可交互拒绝，避免无头会话无限挂起。
+- 根会话门控沿用 `dsh-next-actions` 模式：监听 `agent/created`、`agent/disposed` 并遍历 `ctx.agents.list()`，
+  仅对 `agent.session.header.origin !== 'subagent'` 的根会话经 `ctx.tools.include(registry)` 暴露工具，
+  并在 `agent.ctx.systemPrompt.section` 注入静态前缀稳定的路由与只读探测指引。
 
-### 路径边界、审批门禁与子进程调用
+### Client 交互式启动方案卡（`conversation.composer`）
 
-- **工作目录解析**：每次工具执行调用 `await ctx.workingDirectory.ensure(exec.agent, exec.signal)` 获取工作区根路径；
-  若 `ctx.workingDirectory.environment(exec.agent.session)` 存在（非本地环境），
-  直接拒绝并说明外部服务宿主仅支持本地工作区。
-  可选 `cwd` 相对路径经 `resolve(workspaceRoot, cwd)` 与 `relative(workspaceRoot, target)` 校验，禁止跳出工作区根目录。
-- **审批调用**：需要放行自由命令或变更已登记服务的 `(command, cwdSubpath)` 时，调用
-  `await ctx.approval.request({ agent: exec.agent, toolName: 'service_ensure', callId: exec.callId, reason, displayReason, signal: exec.signal })`。
-  结果严格 fail-closed：仅 `'allowed-once'` 放行，`'rejected'`、
-  `'cancelled'` 与 `'unavailable'` 一律终止并返回结构化拒绝原因，不触发任何 `spawn`。
-- **子进程隔离与超时**：所有驱动命令均经
-  `ctx.subprocess.spawn({ argv, cwd, stdio: { stdin: 'ignore', stdout: { maxBytes: 131_072 }, stderr: { maxBytes: 65_536 } }, graceMs: 1_500, signal })`
-  执行，天然剥离 `DEEPSEEK_API_KEY` 等敏感变量与 `DSH_*` 内部变量，同时保留 `PATH`、
-  `HOME`、locale 与宿主 Socket 发现所需环境变量。
+- Client `package.json` 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-locale`、
+  `@deepseek-ai/dsh-client-ui-renderer`、`@deepseek-ai/dsh-client-ui-session`、
+  `@deepseek-ai/dsh-client-ui-conversation`（`configForms` 通过 `ctx.inject(['configForms'], ...)`
+  可选挂载详情页设置）。
+- 声明合并公开扩展接口 `SessionPendingInteractionMap`（`@deepseek-ai/dsh-client-ui-session/client`），
+  定义 `PendingServiceLaunch` 载体并调用 `ctx.uiSession.registerPendingInteraction<PendingServiceLaunch>(() => 0)`。
+- 通过
+  `ctx.slots.inject('conversation.composer', () => ctx.slots.register({ name: 'conversation.composer', priority: 1, select: ({ pendingInteraction }) => ... }, ServiceLaunchComposer))`
+  在当前会话底部输入区原位渲染单屏卡片：
+  - 全部控件复用 `@deepseek-ai/dsh-client-ui-primitives`（`Input`、`Button`、`StateDot`、
+    主题 `--dsw-*` token），不引入私有源码复制；
+  - 预填推荐的 `name`、预选推荐的 `hostId`（并列展示每个候选宿主的 `label`、`formSummary` 与可用/不可用状态点）、
+    预填 `command` 与 `cwd`，前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
+  - 支持 `Enter` 快捷确认（在焦点未处于非法状态时提交）与 `Esc` 取消；收到 Host SSE 撤回或取消事件时立即移除待决载体，
+    恢复原生输入框。
+- 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供三行平铺设置：
+  `decisionMode`（`SegmentedControl`：`ask` / `auto`）、`preferredHost`（`Menu` + 实时可用性 `StateDot`）、
+  `readinessWindowMs`（`Input` + 重置 `Button`）。
 
-### 并发串行、就绪握手与生命周期分野
+### 推荐计算、决策路由与生命周期不变量
 
-- **按槽位串行化**：`ServiceManager` 按 `${workspaceKey}:${serviceName}` 维护串行队列，
-  避免并行工具调用同时拉起两个同名服务。
-- **自动宿主探测顺序**：`defaultHost === 'auto'` 时按 `['herdr', 'wezterm', 'tmux', 'pm2']`（后接启用的
-  自定义 Profile 声明顺序）依次校验 `resolveExecutable(profile.cli)` 与可选 `hostProbe`；
-  显式指定 `host` 或非 `'auto'` `defaultHost` 时仅校验目标宿主，不可达则给出含安装或启动指引的明确报错。
-- **就绪观察窗与取消回收**：`spawn` + `afterSpawn` 完成后，
-  每 `400 ms` 轮询一次 `probe`（配置了 `readyPattern` 或 `shell + exitSentinel` 时同步读取尾部 `logs`），
-  直至命中 `readyPattern`、进程退出或观察窗期满。
-  若 `exec.signal` 在观察窗内触发中止，引擎立即以独立超时信号对刚创建的 `handle` 执行尽力 `stop` 并移除租约，
-  避免中断回合泄漏半启动服务。
-- **卸载不误杀**：插件停用或 DSH 退出时仅释放 Cordis 注册并调用 `domain.close()`，
-  **绝不停止**外部宿主中已正常运行的服务。
+1. **路径与环境边界**：调用 `await ctx.workingDirectory.ensure(exec.agent, exec.signal)` 获取规范化工作区根路径；
+   若 `ctx.workingDirectory.environment(exec.agent.session)` 为非本地环境则直接报错。
+   用户或模型传入的相对 `cwd` 必须经 `resolve` + `relative` 校验落在工作区根内。
+2. **推荐默认项生成规则**（`ask` 与 `auto` 共用同一份函数 `buildLaunchProposal()`）：
+   - 对全部启用的 `HostProfile` 并行做零副作用只读探测（`resolveExecutable` + 可选 `hostProbe`），
+     生成 `candidates` 列表。
+   - **默认名称**：优先采用模型传入的 `name`（若存在同命令的历史偏好且模型未显式区别命名，也可在描述中提示）。
+   - **默认宿主选中顺序**：`args.recommendedHost`（若已指定且可用） → 工作区历史 `preferences[name].hostId`（若可用） →
+     用户设置的 `config.preferredHost`（若可用） → `candidates` 中按 `['herdr', 'wezterm', 'tmux', 'pm2', ...custom]`
+     顺序首个 `available: true` 的宿主。
+   - **默认命令与子目录**：优先取模型本次传入的 `command` / `cwd`，省略时回落至工作区 `preferences[name]` 的上次记录。
+3. **决策路由**：
+   - `decisionMode === 'auto'`：直接将上述默认推荐项转为 `LaunchDecision(action: 'confirm')`（若
+     `recommendedHostId === undefined` 则报错列出各宿主不可用原因）。
+   - `decisionMode === 'ask'`：校验存在在线前端订阅且会话未处于 `never` 策略（否则立即 fail-closed 报错）；
+     通过 `LaunchProposalBroker.request(proposal, exec.signal)` 挂起等待用户提交或取消。
+     收到 `confirm` 后再次校验用户编辑后的 `name`、目标 `hostId` 可用性、`cwd` 不越界及 `command` 非空，
+     再按最终 `(workspaceKey, finalName)` 获取互斥锁执行启动。
+4. **启动握手、取消回收与卸载不误杀**：
+   - `spawn` + `afterSpawn` 后每 `400 ms` 轮询 `probe`（及 `readyPattern` / `shell` 哨兵所需的 `logs`），
+     直至命中 `readyPattern`、进程退出或观察窗满；
+   - 若 `exec.signal` 在启动观察窗期间取消，立即以独立短超时对刚创建的 `handle` 执行尽力 `stop` 并清理租约；
+   - 成功进入常驻后写入 `leases[finalName]` 与 `preferences[finalName]`，并在工具结果中明确返回最终 `name`、
+     `host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`；
+   - 插件停用或 DSH 退出时仅释放 Cordis 注册、中止未决提案卡片并调用 `domain.close()`，
+     **绝不停止**外部宿主中已正常运行的服务。
 
 ## 模型侧工具契约
 
-| 工具名 | 必填参数 | 可选参数 | 返回状态与核心字段 |
+| 工具名 | 必填参数 | 可选参数 | 职责与核心返回 |
 | --- | --- | --- | --- |
-| `service_ensure` | `name` | `command`, `cwd`, `host`, `restart`, `readyPattern`, `readyTimeoutMs` | `already_running` / `started` / `failed`；附 `name`、`host`、`handle`、`locationHint`、`command`、`cwd`、`readiness`、`exitCode?` 与尾部 `logs` |
-| `service_logs` | `name` | `lines`（默认 `80`，范围 `1`–`500`） | `running` / `stopped` / `not_found`；服务中途崩溃时仍尽力取回残留死窗格或历史日志并清理旧租约 |
-| `service_stop` | `name` | 无 | `stopped` / `not_running`；仅移除租约，保留已批准的 `approved[name]` 以便下次免审重启 |
-| `service_list` | 无 | `includeCatalog`（默认 `true`） | 并行探活当前工作区所有租约，返回存活 `running` 列表、本次检出失活的 `recentlyExited` 列表、已登记 `catalog` 与可用宿主概览 |
-| `service_send` | `name`, `input` | 无 | 仅在至少一个启用宿主声明 `send` 时注册；在不支持 `send` 的宿主（如 `pm2`）上返回明确不支持提示并建议改用 `service_ensure(restart: true)` |
+| `service_list` | 无 | `includePreferences`（默认 `true`） | **提案前最小只读探测入口**：零副作用探测各启用宿主可用性，并行探活当前工作区存量租约，返回 `running`、`recentlyExited`、`preferences` 与 `hosts` 可用状态表。 |
+| `service_ensure` | `name` | `command`, `cwd`, `recommendedHost`, `restart`, `readyPattern`, `readyTimeoutMs` | 若同名同命令已存活且 `!restart`，直接返回 `already_running`；否则经只读探测构建推荐方案，按 `decisionMode` 请求用户确认/修改（或 `auto` 自动代选）后启动并完成观察窗握手，返回最终生效的 `name`、`host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`（用户取消时返回 `cancelled`）。 |
+| `service_logs` | `name` | `lines`（默认 `80`，范围 `1`–`500`） | 非消耗式读取尾部日志快照；服务中途崩溃时仍尽力取回残留死窗格或历史日志，汇报 `stopped` 并清理失效租约。 |
+| `service_stop` | `name` | 无 | 停止指定服务并移除租约（保留 `preferences[name]` 供下次预填参考）。 |
+| `service_send` | `name`, `input` | 无 | 仅在至少一个启用宿主声明 `send` 时注册；在不支持 `send` 的宿主（如 `pm2`）上返回明确不支持提示并建议改用 `service_ensure(restart: true)`。 |
 
 ## 测试与实机验证规划
 
 1. **纯逻辑与夹具单元测试（`test/*.test.mts`）**：
-   - `config.test.mts`：预设合并、自定义 Profile 校验、非法 `name`/`regex`/`readinessWindowMs` 拒绝与边界值。
+   - `config.test.mts`：`decisionMode` / `preferredHost` / 预设合并与自定义 Profile 校验、非法值拒绝。
    - `template.test.mts`：`{{id}}` 清洗（含 `.`/`:`/空格/Unicode）、占位符展开、
      单引号嵌套转义及 `[dsh-exit:<nonce>:<code>]` 哨兵匹配与日志剥离。
-   - `manager.test.mts`：使用内存 `FakeSubprocess`、`FakeApproval` 与 `FakeStorageDomain` 验证四大预设完整命令序列、
-     `auto` 跳过不可达宿主 vs 显式宿主不回落、跨会话幂等复用、外部手动关停自愈、启动期秒崩抓日志、
-     观察窗中途取消回收、审批三策略及并发同名调用串行化。
-   - `host.test.mts` 与 `client.test.mts`：根会话/子代理工具隔离、`systemPrompt.section` 安装与停用清理、
-     插件详情页设置项保存与停用恢复。
+   - `broker.test.mts`：SSE 提案广播、用户修改 `name`/`hostId`/`command`/`cwd` 后校验回传、取消拒绝、
+     中止信号撤回提案、无活跃前端订阅时 fail-closed。
+   - `manager.test.mts`：使用 `FakeSubprocess`、`FakeBroker`、
+     `FakeStorageDomain` 验证提案前只读探测零派生副作用（不唤醒 `pm2`/`tmux`）、
+     `ask` 改名换宿主按实值启动并写入 `preferences`、`auto` 自动代选同一推荐方案、四大预设完整命令序列、
+     跨会话幂等复用、外部手动关停/延迟崩溃取日志、观察窗秒崩与中途取消回收及并发串行化。
+   - `host.test.mts` 与 `client.test.mts`：根会话/子代理工具隔离、`systemPrompt.section` 路由与只读探测指引、
+     `PendingServiceLaunch` 在 `conversation.composer` 的选择/卸载与详情页设置面板恢复。
 2. **本机真实宿主集成测试**：
-   - 使用本机已安装的 `tmux 3.8`（经自定义独立 socket `-L dsh-byo-test-<pid>` 隔离，
-     不碰用户日常 tmux 会话）实测 `remain-on-exit` 秒崩抓日志、长驻保活、跨进程复用、`send-keys` 与 `kill-session`。
-   - 在本机开启 WezTerm GUI 时实测 `wezterm cli --no-auto-start` 的 `spawn`、`set-tab-title`、
-     `get-text` 与 `kill-pane`；未开启时验证 `hostProbe` 自动回落 `tmux` 与显式指定 `wezterm` 清晰报错。
+   - 利用本机已安装的 `tmux 3.8`（独立测试 socket `-L dsh-byo-test-<pid>`，
+     零干扰用户日常会话）验证 `remain-on-exit` 秒崩抓日志、长驻保活、跨进程复用、`send-keys` 与 `kill-session`。
+   - 验证 WezTerm GUI 未打开时 `wezterm cli --no-auto-start list` 只读返回不可用而不拉起孤立后台；
+     打开 WezTerm GUI 时验证 `spawn`、`set-tab-title`、`get-text` 与 `kill-pane`。
 3. **DSH 一次性 Profile 实机与金丝雀校验**：
-   - 使用 `tools/dsh-web-dev.mts` 一次性 `DSH_HOME` 安装链接插件，配合 `dsh-plugin-canary` 验证零退槽、
-     详情页设置面板与停用完整恢复。
+   - 使用 `tools/dsh-web-dev.mts` 一次性 `DSH_HOME` 安装链接插件，
+     验证聊天底部 `ServiceLaunchComposer` 预填与原地改名/切宿主/改命令、`auto` 模式直通、
+     详情页 `knobs-ui` 设置及 `dsh-plugin-canary` 零退槽。
