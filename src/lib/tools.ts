@@ -29,7 +29,7 @@ export const SYSTEM_PROMPT_SECTION = 'tool:byo-service-hosts'
 
 export interface WorkspaceResolver {
   ensure(agent: Agent, signal?: AbortSignal): Promise<string>
-  environment(session: Agent['session']): { readonly id: string; readonly cwd: string } | undefined
+  host(session: Agent['session']): { readonly id: string; readonly cwd: string } | undefined
 }
 
 export interface ToolsDeps {
@@ -80,10 +80,10 @@ async function resolveLocalWorkspace(
   if (agent === undefined) {
     throw new Error(`${toolName} requires an active agent context`)
   }
-  const env = deps.workingDirectory.environment(agent.session)
-  if (env !== undefined) {
+  const host = deps.workingDirectory.host(agent.session)
+  if (host !== undefined) {
     throw new Error(
-      `External service hosts only operate in the local workspace environment; current session targets non-local environment "${env.id}".`,
+      `External service hosts only operate on the local execution host; current session targets non-local execution host "${host.id}".`,
     )
   }
   const workspaceRoot = await deps.workingDirectory.ensure(agent, exec.signal)

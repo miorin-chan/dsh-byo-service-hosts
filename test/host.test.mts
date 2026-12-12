@@ -102,7 +102,7 @@ function createFakeHostContext(options: {
     systemPrompt: {},
     workingDirectory: {
       ensure: async () => options.workspaceDir,
-      environment: () => options.remoteEnv,
+      host: () => options.remoteEnv,
     },
     subprocess: {
       async resolveExecutable(program: string) {
@@ -232,7 +232,7 @@ describe('Host plugin entry', () => {
     }
   })
 
-  test('omits service_send when only non-send hosts are enabled and rejects non-local workingDirectory environments', async () => {
+  test('omits service_send when only non-send hosts are enabled and rejects non-local workingDirectory hosts', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-host2-'))
     try {
       const host = createFakeHostContext({
@@ -253,7 +253,7 @@ describe('Host plugin entry', () => {
       const listTool = tools.find(t => t.name === 'service_list')!
       await assert.rejects(
         () => listTool.execute({}, { agent: host.rootAgent, signal: new AbortController().signal }),
-        /non-local environment "docker-dev"/,
+        /non-local execution host "docker-dev"/,
       )
     } finally {
       rmSync(ws, { recursive: true, force: true })

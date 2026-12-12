@@ -324,7 +324,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         await storageReady
         return ctx.workingDirectory.ensure(agent, signal)
       },
-      environment: session => ctx.workingDirectory.environment(session),
+      host: session => ctx.workingDirectory.host(session),
     },
     isApprovalNever,
   })
