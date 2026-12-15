@@ -2,6 +2,10 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
+## 0.1.1 — 2026-12-15
+
+- Resolve service hosts through workingDirectory.host on DSH 0.3.0.
+
 ## 0.1.0 — 2026-12-09
 
 - Implement declarative Host Profile configuration, validation, and 4 orthogonal built-in
