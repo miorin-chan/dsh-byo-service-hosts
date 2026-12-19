@@ -20,6 +20,7 @@ export interface ActivityItem {
   readonly interactive?: boolean
   readonly ariaHasPopup?: 'dialog'
   readonly tooltip?: string
+  readonly sessionId?: string
 }
 
 export interface OverlayContext {

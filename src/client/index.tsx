@@ -176,6 +176,7 @@ export function apply(ctx: Context): void {
               interactive: phase === 'ready',
               ariaHasPopup: 'dialog',
               tooltip: `${title}\n${subtitle}`,
+              sessionId: proposal.sessionId,
             }
           })
           for (const listener of listeners) listener()
