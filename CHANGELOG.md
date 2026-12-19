@@ -25,6 +25,6 @@ All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this fi
   and conditional `service_send` tools plus root-agent standing system-prompt guidance.
 - Add interactive `ServiceLaunchComposer` on `conversation.composer` backed by authenticated
   SSE/POST proposal brokering (`decisionMode: "ask" | "auto"`), startup readiness verification
-with abort rollback, and `storageDomain` persistence.
+  with abort rollback, and `storageDomain` persistence.
 - Add plugin detail settings panel (`plugins.bundle.config`) using `@miorin/dsh-plugin-knobs-ui`
   with 8-locale UI copy (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`).
