@@ -5,7 +5,8 @@
  * native card so the user can confirm or edit the launch scheme before it starts.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { InteractionPanel, InteractionSource, type PanelTrigger } from '@miorin/dsh-interaction-ui'
 import {
   Button,
   IconChevronDownOutlineRegular,
@@ -30,18 +31,76 @@ import {
 import { fetchPlacementPreview } from './api.js'
 import type { LabelKey, NS } from './locales.js'
 
-/** Session-scoped pending interaction representing one awaiting Launch Proposal. */
+interface Draft {
+  name: string
+  selectedHostId: string
+  command: string
+  cwd: string
+}
+
+interface LaunchState extends Draft {
+  phase: 'ready' | 'submitting' | 'sent' | 'expired'
+  error?: string
+}
+
+/** One instance per proposal, shared by the composer, hub and standalone card. */
 export class PendingServiceLaunch implements SessionPendingInteractionBase {
   readonly key: string
   readonly kind = 'byo-service-launch' as const
   readonly sessionId: SessionId
+  private state: LaunchState
+  private readonly listeners = new Set<() => void>()
 
   constructor(
     readonly proposal: LaunchProposal,
-    readonly submit: (decision: LaunchDecision) => Promise<DecideApiResponse>,
+    private readonly submit: (decision: LaunchDecision) => Promise<DecideApiResponse>,
   ) {
     this.key = `byo-service-launch:${proposal.proposalId}`
     this.sessionId = proposal.sessionId as SessionId
+    this.state = {
+      name: proposal.recommendedName, command: proposal.recommendedCommand, cwd: proposal.recommendedCwd,
+      selectedHostId: initialHostId(proposal), phase: 'ready',
+    }
+  }
+
+  readonly getSnapshot = () => this.state
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private update(patch: Partial<LaunchState>) {
+    this.state = { ...this.state, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  edit(change: Partial<Draft>) {
+    if (this.state.phase === 'ready') this.update({ ...change, error: undefined })
+  }
+
+  // The SSE removal can arrive before the HTTP result. Close an in-flight review
+  // without claiming success, and keep an externally withdrawn review read-only.
+  withdraw() {
+    const phase = this.state.phase === 'submitting' || this.state.phase === 'sent' ? 'sent' : 'expired'
+    this.update({ phase, error: undefined })
+  }
+
+  async decide(action: LaunchDecision['action'], snapshot: LaunchState) {
+    if (this.state !== snapshot || snapshot.phase !== 'ready') return
+    const { name, selectedHostId: hostId, command, cwd } = snapshot
+    if (action === 'confirm' && (!isValidServiceName(name.trim()) || !command.trim()
+      || !this.proposal.candidates.some(c => c.id === hostId && c.available))) return
+    const proposalId = this.proposal.proposalId
+    this.update({ phase: 'submitting', error: undefined })
+    try {
+      const result = await this.submit(action === 'cancel' ? { proposalId, action } : {
+        proposalId, action, name: name.trim(), hostId, command: command.trim(), cwd: cwd.trim() || '.',
+      })
+      if (!result.ok) throw new Error(result.error || 'Unknown error')
+      if (this.state.phase === 'submitting') this.update({ phase: 'sent' })
+    } catch (error) {
+      if (this.state.phase === 'submitting') this.update({ phase: 'ready', error: error instanceof Error ? error.message : String(error) })
+    }
   }
 }
 
@@ -117,13 +176,13 @@ export const LAUNCH_COMPOSER_STYLES = `
   color: var(--dsw-alias-label-primary);
 }
 
-.dsh-bsh-card .dsh-bsh-input {
+.dsh-bsh-field .dsh-bsh-input {
   display: flex;
   box-sizing: border-box;
   width: 100%;
 }
 
-.dsh-bsh-card .dsh-bsh-mono input {
+.dsh-bsh-field .dsh-bsh-mono input {
   font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
 }
@@ -133,6 +192,21 @@ export const LAUNCH_COMPOSER_STYLES = `
   width: 100%;
   min-width: 0;
 }
+
+.diu-panel .dsh-bsh-body { padding: 0 0 6px; }
+.diu-panel .dsh-bsh-field select {
+  box-sizing: border-box; width: 100%; min-width: 0; height: 32px; padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-m, 10px);
+  font: inherit; font-size: 13px; color: inherit; background: var(--dsw-specific-input-major);
+}
+.dsh-bsh-field textarea {
+  box-sizing: border-box; width: 100%; color: inherit; background: var(--dsw-specific-input-major);
+  border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-m, 10px);
+  height: auto; min-height: 54px; max-height: 24dvh; padding: 8px 10px; resize: vertical;
+  font: 13px/19px var(--ds-font-family-code, ui-monospace, monospace); field-sizing: content;
+}
+.diu-panel:has(.dsh-bsh-body) .diu-actions button:disabled { opacity: .5; }
+.diu-panel .dsh-bsh-field .dsh-bsh-error { overflow-wrap: anywhere; }
 
 .dsh-bsh-card .dsh-bsh-select {
   width: 100%;
@@ -225,7 +299,7 @@ export const LAUNCH_COMPOSER_STYLES = `
 }
 
 @media (pointer: coarse) {
-  .dsh-bsh-card .dsh-bsh-field input {
+  .dsh-bsh-body .dsh-bsh-field :is(input,select,textarea) {
     font-size: 16px;
   }
 }
@@ -253,7 +327,7 @@ function initialHostId(proposal: LaunchProposal): string {
   return proposal.candidates.find(c => c.available)?.id ?? ''
 }
 
-function titleKeyForIntent(intent: LaunchProposal['intent']): LabelKey {
+export function titleKeyForIntent(intent: LaunchProposal['intent']): LabelKey {
   if (intent === 'restart') return 'proposalRestartTitle'
   if (intent === 'replace') return 'proposalReplaceTitle'
   return 'proposalStartTitle'
@@ -267,6 +341,14 @@ function confirmKeyForIntent(intent: LaunchProposal['intent']): LabelKey {
 
 export type ServiceLaunchComposerProps = {
   readonly matched: PendingServiceLaunch
+  readonly panel?: {
+    anchor: HTMLButtonElement
+    trigger?: PanelTrigger
+    sourceName?: string
+    openSource?(): void
+    close(): void
+    focusHeading?(): void
+  }
   readonly requestPlacementPreview?: (
     request: PlacementPreviewRequest,
     signal?: AbortSignal,
@@ -276,16 +358,18 @@ export type ServiceLaunchComposerProps = {
 export function ServiceLaunchComposer({
   matched,
   t,
+  panel,
   requestPlacementPreview = fetchPlacementPreview,
 }: ServiceLaunchComposerProps) {
   const { proposal } = matched
-  const [name, setName] = useState(proposal.recommendedName)
-  const [selectedHostId, setSelectedHostId] = useState(() => initialHostId(proposal))
-  const [command, setCommand] = useState(proposal.recommendedCommand)
-  const [cwd, setCwd] = useState(proposal.recommendedCwd)
+  const state = useSyncExternalStore(matched.subscribe, matched.getSnapshot)
+  const { name, selectedHostId, command, cwd, phase } = state
+  const [closing, close] = useState(false)
+  const navigate = useRef(false)
+  const submitting = phase !== 'ready' || closing
+  const expired = phase === 'expired'
+  const error = state.error ? t('submitFailed', { error: state.error }) : undefined
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
   const [placement, setPlacement] = useState<PlacementPreview | undefined>(undefined)
 
   const nameId = useId()
@@ -295,16 +379,10 @@ export function ServiceLaunchComposer({
   const nameInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    setName(proposal.recommendedName)
-    setSelectedHostId(initialHostId(proposal))
-    setCommand(proposal.recommendedCommand)
-    setCwd(proposal.recommendedCwd)
     setHostMenuOpen(false)
-    setSubmitting(false)
-    setError(undefined)
     const input = nameInputRef.current
-    if (input !== null && typeof input.focus === 'function') input.focus()
-  }, [matched.key, proposal])
+    if (!panel) input?.focus()
+  }, [matched])
 
   const availableCandidates = proposal.candidates.filter(c => c.available)
   const selectedCandidate = proposal.candidates.find(c => c.id === selectedHostId)
@@ -313,7 +391,7 @@ export function ServiceLaunchComposer({
   const trimmedCommand = command.trim()
   const trimmedCwd = cwd.trim() || '.'
   const selectedHostIdValue = selectedHost?.id
-  const previewEnabled = selectedHost !== undefined && selectedHost.surfaceLabel !== undefined
+  const previewEnabled = !expired && !closing && phase !== 'sent' && selectedHost?.surfaceLabel !== undefined
 
   const nameValid = isValidServiceName(trimmedName)
   const commandValid = trimmedCommand.length > 0
@@ -325,8 +403,8 @@ export function ServiceLaunchComposer({
   const commandErrorId = `${commandId}-error`
 
   useEffect(() => {
+    setPlacement(undefined)
     if (!previewEnabled || !nameValid || selectedHostIdValue === undefined) {
-      setPlacement(undefined)
       return
     }
     const controller = new AbortController()
@@ -363,59 +441,8 @@ export function ServiceLaunchComposer({
     ? `${selectedHost.label} · ${t(availabilityLabelKey(selectedHost.availability))}`
     : t('hostSelect')
 
-  const handleConfirm = async (): Promise<void> => {
-    if (submitting) return
-    if (!nameValid) {
-      setError(t('validationName'))
-      return
-    }
-    if (selectedHost === undefined) {
-      setError(t('validationHost'))
-      return
-    }
-    if (!commandValid) {
-      setError(t('validationCommand'))
-      return
-    }
-    setSubmitting(true)
-    setError(undefined)
-    try {
-      const response = await matched.submit({
-        proposalId: proposal.proposalId,
-        action: 'confirm',
-        name: trimmedName,
-        hostId: selectedHost.id,
-        command: trimmedCommand,
-        cwd: trimmedCwd,
-      })
-      if (!response.ok) {
-        setSubmitting(false)
-        setError(t('submitFailed', { error: response.error ?? 'unknown error' }))
-      }
-    } catch (err) {
-      setSubmitting(false)
-      setError(t('submitFailed', { error: err instanceof Error ? err.message : String(err) }))
-    }
-  }
-
-  const handleCancel = async (): Promise<void> => {
-    if (submitting) return
-    setSubmitting(true)
-    setError(undefined)
-    try {
-      const response = await matched.submit({
-        proposalId: proposal.proposalId,
-        action: 'cancel',
-      })
-      if (!response.ok) {
-        setSubmitting(false)
-        setError(t('submitFailed', { error: response.error ?? 'unknown error' }))
-      }
-    } catch (err) {
-      setSubmitting(false)
-      setError(t('submitFailed', { error: err instanceof Error ? err.message : String(err) }))
-    }
-  }
+  const handleConfirm = () => matched.decide('confirm', state)
+  const handleCancel = () => matched.decide('cancel', state)
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -426,167 +453,194 @@ export function ServiceLaunchComposer({
     }
     if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
     const target = event.target as HTMLElement | null
-    if (target !== null && target.closest('button, a[href], [role="button"], [role="menuitem"]') !== null) return
+    if (target !== null && target.closest('button, textarea, a[href], [role="button"], [role="menuitem"]') !== null) return
     event.preventDefault()
     if (canConfirm) void handleConfirm()
   }
 
+  const fields = (
+    <div className="dsh-bsh-body">
+      <div className="dsh-bsh-grid">
+        <div className="dsh-bsh-field">
+          <label className="dsh-bsh-label" htmlFor={nameId}>{t('fieldName')}</label>
+          <Input
+            ref={nameInputRef}
+            id={nameId}
+            className="dsh-bsh-input"
+            value={name}
+            disabled={submitting}
+            onChange={event => matched.edit({ name: event.target.value })}
+            aria-invalid={!nameValid || undefined}
+            aria-describedby={showNameError ? nameErrorId : undefined}
+          />
+          {showNameError && (
+            <p id={nameErrorId} className="dsh-bsh-error">{t('validationName')}</p>
+          )}
+        </div>
+
+        <div className="dsh-bsh-field">
+          <label className="dsh-bsh-label" htmlFor={hostFieldId}>{t('fieldHost')}</label>
+          {/* A menu portalled to document.body is inert outside a modal dialog. */}
+          {panel ? <select id={hostFieldId} value={selectedHostId} disabled={submitting}
+            onChange={event => matched.edit({ selectedHostId: event.target.value })}>
+            {!selectedHost && <option value="" disabled>{t('hostSelect')}</option>}
+            {proposal.candidates.map(candidate => <option key={candidate.id} value={candidate.id} disabled={!candidate.available}>
+              {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
+            </option>)}
+          </select> : <Menu
+            open={hostMenuOpen}
+            onClose={() => { setHostMenuOpen(false) }}
+            portal
+            autoFocus
+            minWidthFromAnchor
+            className="dsh-bsh-select-wrap"
+            anchor={
+              <Button
+                id={hostFieldId}
+                variant="outline"
+                className="dsh-bsh-select"
+                disabled={submitting}
+                aria-haspopup="menu"
+                aria-expanded={hostMenuOpen}
+                onClick={() => { setHostMenuOpen(prev => !prev) }}
+              >
+                <span className="dsh-bsh-select-label">{selectedHostLabel}</span>
+                <IconChevronDownOutlineRegular size={12} className="dsh-bsh-chevron" aria-hidden="true" />
+              </Button>
+            }
+          >
+            {proposal.candidates.map(candidate => (
+              <MenuItemButton
+                key={candidate.id}
+                icon={<StateDot state={stateDotForAvailability(candidate.availability)} size={8} />}
+                current={candidate.id === selectedHostId && candidate.available}
+                disabled={!candidate.available || submitting}
+                disabledReason={!candidate.available ? t('hostUnavailableHint') : undefined}
+                onSelect={() => {
+                  if (!candidate.available || submitting) return
+                  matched.edit({ selectedHostId: candidate.id })
+                  setHostMenuOpen(false)
+                }}
+              >
+                {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
+              </MenuItemButton>
+            ))}
+          </Menu>}
+          {availableCandidates.length === 0 && (
+            <p className="dsh-bsh-error" role="alert">{t('noAvailableHost')}</p>
+          )}
+        </div>
+
+        <div className={panel ? 'dsh-bsh-field dsh-bsh-field-full' : 'dsh-bsh-field'}>
+          <label className="dsh-bsh-label" htmlFor={cwdId}>{t('fieldCwd')}</label>
+          <Input
+            id={cwdId}
+            className="dsh-bsh-input dsh-bsh-mono"
+            value={cwd}
+            disabled={submitting}
+            onChange={event => matched.edit({ cwd: event.target.value })}
+          />
+        </div>
+
+        <div className="dsh-bsh-field dsh-bsh-field-full">
+          <label className="dsh-bsh-label" htmlFor={commandId}>{t('fieldCommand')}</label>
+          {panel || /[\r\n]/.test(command) ? <textarea id={commandId} dir="ltr" spellCheck={false} rows={2} value={command}
+            disabled={submitting} onChange={event => matched.edit({ command: event.target.value })}
+            aria-invalid={!commandValid || undefined} aria-describedby={showCommandError ? commandErrorId : undefined} /> : <Input
+            id={commandId}
+            className="dsh-bsh-input dsh-bsh-mono"
+            value={command}
+            disabled={submitting}
+            onChange={event => matched.edit({ command: event.target.value })}
+            aria-invalid={!commandValid || undefined}
+            aria-describedby={showCommandError ? commandErrorId : undefined}
+          />}
+          {showCommandError && (
+            <p id={commandErrorId} className="dsh-bsh-error">{t('validationCommand')}</p>
+          )}
+        </div>
+      </div>
+
+      {placement !== undefined && (
+        <div className="dsh-bsh-placement" data-dsh-byo-service-placement="">
+          <div className="dsh-bsh-placement-title">
+            {t('placementTitle', { surface: placement.surfaceLabel })}
+          </div>
+          <dl className="dsh-bsh-placement-list">
+            <div className="dsh-bsh-placement-item">
+              <dt className="dsh-bsh-placement-term">{t('placementSpace')}</dt>
+              <dd className="dsh-bsh-placement-value">
+                {placement.space.mode === 'existing'
+                  ? t('placementExistingSpace', { name: placement.space.name ?? placement.space.id })
+                  : t('placementNewSpace', { name: placement.space.name ?? placement.space.id })}
+              </dd>
+            </div>
+            <div className="dsh-bsh-placement-item">
+              <dt className="dsh-bsh-placement-term">{t('placementTab')}</dt>
+              <dd className="dsh-bsh-placement-value">
+                {placement.tab.mode === 'existing'
+                  ? t('placementExistingTab', { name: placement.tab.name ?? placement.tab.id })
+                  : t('placementNewTab', { name: placement.tab.name ?? placement.tab.id })}
+              </dd>
+            </div>
+            <div className="dsh-bsh-placement-item">
+              <dt className="dsh-bsh-placement-term">{t('placementPane')}</dt>
+              <dd className="dsh-bsh-placement-value">{t('placementNewPane')}</dd>
+            </div>
+          </dl>
+          {!placement.appAvailable && (
+            <p className="dsh-bsh-placement-note">
+              {t('placementAppUnavailable', { surface: placement.surfaceLabel })}
+            </p>
+          )}
+        </div>
+      )}
+
+      {!panel && error !== undefined && (
+        <p className="dsh-bsh-error" role="alert">{error}</p>
+      )}
+    </div>
+  )
+
+  const title = t(titleKeyForIntent(proposal.intent))
+  if (panel) {
+    return <InteractionPanel anchor={panel.anchor} trigger={panel.trigger} title={title} bodyLabel={title}
+      phase={closing || phase === 'sent' ? 'closing' : expired ? 'expired' : submitting ? 'submitting' : 'ready'}
+      closeLabel={t('closeProposal')} allowCloseWhileSubmitting onRequestClose={() => close(true)}
+      onAfterClose={() => {
+        panel.close()
+        if (navigate.current) panel.openSource?.()
+      }}
+      restoreFocus={() => {
+        if (navigate.current) return true
+        if (panel.anchor.isConnected && panel.anchor.getClientRects().length) return false
+        panel.focusHeading?.()
+        return true
+      }}
+      source={panel.openSource && panel.sourceName
+        ? <InteractionSource name={panel.sourceName} workspace={proposal.workspacePath} label={t('openSource')}
+            disabled={submitting} onOpen={() => { navigate.current = true; close(true) }} />
+        : <div className="diu-source"><bdi title={proposal.workspacePath}>{proposal.workspacePath}</bdi></div>}
+      feedback={expired ? t('proposalExpired') : error}
+      actions={expired ? <button type="button" onClick={() => close(true)}>{t('closeProposal')}</button> : <>
+        <button type="button" disabled={submitting} onClick={e => {
+          if (e.isTrusted && e.detail <= 1) void handleCancel()
+        }}>{t('cancel')}</button>
+        <button type="button" data-primary="" disabled={!canConfirm} onClick={e => {
+          if (e.isTrusted && e.detail <= 1) void handleConfirm()
+        }}>{submitting ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}</button>
+      </>}>
+      {fields}
+    </InteractionPanel>
+  }
+
   return (
     <div className="dsh-bsh-frame">
-      <div
-        className="dsh-bsh-card"
-        data-dsh-byo-service-launch=""
-        role="region"
-        aria-label={t(titleKeyForIntent(proposal.intent))}
-        onKeyDown={onKeyDown}
-      >
+      <div className="dsh-bsh-card" data-dsh-byo-service-launch="" role="region" aria-label={title} onKeyDown={onKeyDown}>
         <div className="dsh-bsh-header">
-          <h3 className="dsh-bsh-title">{t(titleKeyForIntent(proposal.intent))}</h3>
+          <h3 className="dsh-bsh-title">{title}</h3>
         </div>
-
-        <div className="dsh-bsh-body">
-          <div className="dsh-bsh-grid">
-            <div className="dsh-bsh-field">
-              <label className="dsh-bsh-label" htmlFor={nameId}>{t('fieldName')}</label>
-              <Input
-                ref={nameInputRef}
-                id={nameId}
-                className="dsh-bsh-input"
-                value={name}
-                disabled={submitting}
-                onChange={event => {
-                  setName(event.target.value)
-                  setError(undefined)
-                }}
-                aria-invalid={!nameValid || undefined}
-                aria-describedby={showNameError ? nameErrorId : undefined}
-              />
-              {showNameError && (
-                <p id={nameErrorId} className="dsh-bsh-error">{t('validationName')}</p>
-              )}
-            </div>
-
-            <div className="dsh-bsh-field">
-              <label className="dsh-bsh-label" htmlFor={hostFieldId}>{t('fieldHost')}</label>
-              <Menu
-                open={hostMenuOpen}
-                onClose={() => { setHostMenuOpen(false) }}
-                portal
-                autoFocus
-                minWidthFromAnchor
-                className="dsh-bsh-select-wrap"
-                anchor={
-                  <Button
-                    id={hostFieldId}
-                    variant="outline"
-                    className="dsh-bsh-select"
-                    disabled={submitting}
-                    aria-haspopup="menu"
-                    aria-expanded={hostMenuOpen}
-                    onClick={() => { setHostMenuOpen(prev => !prev) }}
-                  >
-                    <span className="dsh-bsh-select-label">{selectedHostLabel}</span>
-                    <IconChevronDownOutlineRegular size={12} className="dsh-bsh-chevron" aria-hidden="true" />
-                  </Button>
-                }
-              >
-                {proposal.candidates.map(candidate => (
-                  <MenuItemButton
-                    key={candidate.id}
-                    icon={<StateDot state={stateDotForAvailability(candidate.availability)} size={8} />}
-                    current={candidate.id === selectedHostId && candidate.available}
-                    disabled={!candidate.available || submitting}
-                    disabledReason={!candidate.available ? t('hostUnavailableHint') : undefined}
-                    onSelect={() => {
-                      if (!candidate.available || submitting) return
-                      setSelectedHostId(candidate.id)
-                      setHostMenuOpen(false)
-                      setError(undefined)
-                    }}
-                  >
-                    {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
-                  </MenuItemButton>
-                ))}
-              </Menu>
-              {availableCandidates.length === 0 && (
-                <p className="dsh-bsh-error" role="alert">{t('noAvailableHost')}</p>
-              )}
-            </div>
-
-            <div className="dsh-bsh-field">
-              <label className="dsh-bsh-label" htmlFor={cwdId}>{t('fieldCwd')}</label>
-              <Input
-                id={cwdId}
-                className="dsh-bsh-input dsh-bsh-mono"
-                value={cwd}
-                disabled={submitting}
-                onChange={event => {
-                  setCwd(event.target.value)
-                  setError(undefined)
-                }}
-              />
-            </div>
-
-            <div className="dsh-bsh-field dsh-bsh-field-full">
-              <label className="dsh-bsh-label" htmlFor={commandId}>{t('fieldCommand')}</label>
-              <Input
-                id={commandId}
-                className="dsh-bsh-input dsh-bsh-mono"
-                value={command}
-                disabled={submitting}
-                onChange={event => {
-                  setCommand(event.target.value)
-                  setError(undefined)
-                }}
-                aria-invalid={!commandValid || undefined}
-                aria-describedby={showCommandError ? commandErrorId : undefined}
-              />
-              {showCommandError && (
-                <p id={commandErrorId} className="dsh-bsh-error">{t('validationCommand')}</p>
-              )}
-            </div>
-          </div>
-
-          {placement !== undefined && (
-            <div className="dsh-bsh-placement" data-dsh-byo-service-placement="">
-              <div className="dsh-bsh-placement-title">
-                {t('placementTitle', { surface: placement.surfaceLabel })}
-              </div>
-              <dl className="dsh-bsh-placement-list">
-                <div className="dsh-bsh-placement-item">
-                  <dt className="dsh-bsh-placement-term">{t('placementSpace')}</dt>
-                  <dd className="dsh-bsh-placement-value">
-                    {placement.space.mode === 'existing'
-                      ? t('placementExistingSpace', { name: placement.space.name ?? placement.space.id })
-                      : t('placementNewSpace', { name: placement.space.name ?? placement.space.id })}
-                  </dd>
-                </div>
-                <div className="dsh-bsh-placement-item">
-                  <dt className="dsh-bsh-placement-term">{t('placementTab')}</dt>
-                  <dd className="dsh-bsh-placement-value">
-                    {placement.tab.mode === 'existing'
-                      ? t('placementExistingTab', { name: placement.tab.name ?? placement.tab.id })
-                      : t('placementNewTab', { name: placement.tab.name ?? placement.tab.id })}
-                  </dd>
-                </div>
-                <div className="dsh-bsh-placement-item">
-                  <dt className="dsh-bsh-placement-term">{t('placementPane')}</dt>
-                  <dd className="dsh-bsh-placement-value">{t('placementNewPane')}</dd>
-                </div>
-              </dl>
-              {!placement.appAvailable && (
-                <p className="dsh-bsh-placement-note">
-                  {t('placementAppUnavailable', { surface: placement.surfaceLabel })}
-                </p>
-              )}
-            </div>
-          )}
-
-          {error !== undefined && (
-            <p className="dsh-bsh-error" role="alert">{error}</p>
-          )}
-        </div>
-
+        {fields}
         <div className="dsh-bsh-actions">
           <Button
             variant="outline"

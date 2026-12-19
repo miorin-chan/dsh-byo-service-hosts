@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react'
+import type { PanelTrigger } from '@miorin/dsh-interaction-ui'
+
 export const ACTIVITY_HUB_SERVICE = 'sidebarActivityHub' as const
 
 export interface ReadableSource<T> {
@@ -15,7 +18,13 @@ export interface ActivityItem {
   readonly tone?: 'warn' | 'business' | 'success' | 'error' | 'neutral'
   readonly timestamp: number
   readonly interactive?: boolean
+  readonly ariaHasPopup?: 'dialog'
   readonly tooltip?: string
+}
+
+export interface OverlayContext {
+  closePopover(): void
+  focusHeading(): void
 }
 
 export interface ActivitySource {
@@ -23,7 +32,9 @@ export interface ActivitySource {
   readonly order?: number
   readonly subscribeWhen?: 'always' | 'surface-visible'
   readonly items: ReadableSource<readonly ActivityItem[]>
-  readonly onActivate?: (itemId: string, context: { readonly closePopover: () => void }) => void
+  readonly keepMounted: ReadableSource<boolean>
+  readonly onActivate: (itemId: string, context: { rowElement: HTMLButtonElement, event: PanelTrigger, closePopover(): void }) => void
+  readonly renderOverlay: (context: OverlayContext) => ReactNode
 }
 
 export interface SidebarActivityHubV1 {

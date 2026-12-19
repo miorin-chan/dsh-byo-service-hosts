@@ -60,6 +60,9 @@ const en = {
   hostsLoadError: 'Could not load settings.',
   hubKindTag: 'Service',
   hubMetaWaiting: 'Pending',
+  closeProposal: 'Collapse proposal',
+  openSource: 'Open original session',
+  proposalExpired: 'This proposal has ended or was withdrawn.',
 }
 
 type BaseLabelKey = keyof typeof en
@@ -116,6 +119,9 @@ const baseLabels = {
     hostsLoadError: '无法读取设置。',
     hubKindTag: '服务',
     hubMetaWaiting: '待确认',
+    closeProposal: '收起方案',
+    openSource: '打开来源会话',
+    proposalExpired: '方案已结束或撤回。',
   },
   ja: {
     proposalStartTitle: 'サービスを起動',
@@ -167,6 +173,9 @@ const baseLabels = {
     hostsLoadError: '設定を読み込めませんでした。',
     hubKindTag: 'サービス',
     hubMetaWaiting: '確認待ち',
+    closeProposal: '提案を閉じる',
+    openSource: '元のセッションを開く',
+    proposalExpired: '提案は終了または取り消されました。',
   },
   de: {
     proposalStartTitle: 'Dienst starten',
@@ -218,6 +227,9 @@ const baseLabels = {
     hostsLoadError: 'Einstellungen konnten nicht geladen werden.',
     hubKindTag: 'Dienst',
     hubMetaWaiting: 'Offen',
+    closeProposal: 'Vorschlag einklappen',
+    openSource: 'Ursprüngliche Sitzung öffnen',
+    proposalExpired: 'Der Vorschlag ist abgelaufen oder wurde zurückgezogen.',
   },
   es: {
     proposalStartTitle: 'Iniciar servicio',
@@ -269,6 +281,9 @@ const baseLabels = {
     hostsLoadError: 'No se pudieron cargar los ajustes.',
     hubKindTag: 'Servicio',
     hubMetaWaiting: 'Pendiente',
+    closeProposal: 'Contraer propuesta',
+    openSource: 'Abrir sesión de origen',
+    proposalExpired: 'La propuesta ha finalizado o se ha retirado.',
   },
   fr: {
     proposalStartTitle: 'Lancer un service',
@@ -320,6 +335,9 @@ const baseLabels = {
     hostsLoadError: 'Impossible de charger les paramètres.',
     hubKindTag: 'Service',
     hubMetaWaiting: 'En attente',
+    closeProposal: 'Réduire la proposition',
+    openSource: 'Ouvrir la session d’origine',
+    proposalExpired: 'La proposition a expiré ou a été retirée.',
   },
   pt: {
     proposalStartTitle: 'Iniciar serviço',
@@ -371,6 +389,9 @@ const baseLabels = {
     hostsLoadError: 'Não foi possível carregar as configurações.',
     hubKindTag: 'Serviço',
     hubMetaWaiting: 'Pendente',
+    closeProposal: 'Recolher proposta',
+    openSource: 'Abrir sessão original',
+    proposalExpired: 'A proposta terminou ou foi retirada.',
   },
   ru: {
     proposalStartTitle: 'Запустить сервис',
@@ -422,6 +443,9 @@ const baseLabels = {
     hostsLoadError: 'Не удалось загрузить настройки.',
     hubKindTag: 'Сервис',
     hubMetaWaiting: 'Ожидает',
+    closeProposal: 'Свернуть предложение',
+    openSource: 'Открыть исходный сеанс',
+    proposalExpired: 'Предложение завершено или отозвано.',
   },
 } satisfies Record<string, Record<BaseLabelKey, string>>
 
