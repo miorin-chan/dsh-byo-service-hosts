@@ -499,7 +499,7 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
       name: 'service_send',
       description: [
         'Send interactive text/keystrokes to a running managed service hosted in a PTY-capable Service Host',
-        '(such as Herdr, WezTerm, or tmux). Fails cleanly if the service runs on a headless daemon host like PM2.',
+        '(such as herdr-core, WezTerm, or tmux). Fails cleanly if the service runs on a headless daemon host like PM2.',
       ].join(' '),
       parameters: {
         type: 'object',

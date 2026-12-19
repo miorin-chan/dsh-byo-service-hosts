@@ -143,13 +143,13 @@ function sampleProposal(): LaunchProposal {
         recommended: false,
       },
       {
-        id: 'herdr',
-        label: 'Herdr',
-        launchMode: 'shell',
-        formSummary: 'Persistent terminal pane · shell',
+        id: 'herdr-core',
+        label: 'herdr-core',
+        launchMode: 'exec',
+        formSummary: 'Persistent terminal · exec',
         availability: 'unavailable',
         available: false,
-        unavailableReason: '"herdr" not found on PATH',
+        unavailableReason: '"hc" not found on PATH',
         recommended: false,
       },
     ],
@@ -221,10 +221,10 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
 
     // Unavailable host option is disabled and explains itself.
     const menuItems = renderer.root.findAll(node => node.type === 'button' && node.props.role === 'menuitem')
-    const herdrItem = menuItems.find(node => String(node.props['data-menu-item']).startsWith('Herdr'))
-    assert.ok(herdrItem)
-    assert.equal(herdrItem.props.disabled, true)
-    assert.equal(herdrItem.props['data-disabled-reason'], 'hostUnavailableHint')
+    const herdrCoreItem = menuItems.find(node => String(node.props['data-menu-item']).startsWith('herdr-core'))
+    assert.ok(herdrCoreItem)
+    assert.equal(herdrCoreItem.props.disabled, true)
+    assert.equal(herdrCoreItem.props['data-disabled-reason'], 'hostUnavailableHint')
 
     // Switch to PM2 and edit name + command + cwd.
     const pm2Item = menuItems.find(node => String(node.props['data-menu-item']).startsWith('PM2'))

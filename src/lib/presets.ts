@@ -1,5 +1,5 @@
 /**
- * Built-in orthogonal Host Presets (`herdr`, `wezterm`, `tmux`, `pm2`).
+ * Built-in orthogonal Host Presets (`herdr-core`, `wezterm`, `tmux`, `pm2`).
  *
  * Every preset is expressed purely in the declarative `HostProfile` contract —
  * the driver contains zero preset-specific branches.
@@ -24,9 +24,9 @@ const HC_SOCKET_CHECK = [
   '[ -S "$p" ]',
 ].join('\n')
 
-export const HERDR_PRESET: HostProfile = {
-  id: 'herdr',
-  label: 'Herdr',
+export const HERDR_CORE_PRESET: HostProfile = {
+  id: 'herdr-core',
+  label: 'herdr-core',
   formSummary: 'Persistent terminal · exec',
   enabled: true,
   cli: 'hc',
@@ -98,7 +98,7 @@ export const HERDR_PRESET: HostProfile = {
     argv: ['hc', 'send', '--json', '--', '{{handle}}', '{{input}}'],
     timeoutMs: 5_000,
   },
-  locationHint: 'herdr · terminal {{handle}} (hc attach {{handle}})',
+  locationHint: 'herdr-core · terminal {{handle}} (hc attach {{handle}})',
 }
 
 export const WEZTERM_PRESET: HostProfile = {
@@ -296,7 +296,7 @@ export const PM2_PRESET: HostProfile = {
 }
 
 export const BUILTIN_PRESETS: readonly HostProfile[] = [
-  HERDR_PRESET,
+  HERDR_CORE_PRESET,
   WEZTERM_PRESET,
   TMUX_PRESET,
   PM2_PRESET,

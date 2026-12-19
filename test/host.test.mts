@@ -241,7 +241,7 @@ describe('Host plugin entry', () => {
       })
       apply(host.ctx as never, {
         hosts: [
-          { id: 'herdr', enabled: false },
+          { id: 'herdr-core', enabled: false },
           { id: 'wezterm', enabled: false },
           { id: 'tmux', enabled: false },
           { id: 'pm2', enabled: true },

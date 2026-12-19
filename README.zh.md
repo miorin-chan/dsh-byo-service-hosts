@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-将开发服务器、文件监听器与本地常驻进程托管到你自己的外部服务宿主（内置 `herdr`、`wezterm`、`tmux`、
+将开发服务器、文件监听器与本地常驻进程托管到你自己的外部服务宿主（内置 `herdr-core`、`wezterm`、`tmux`、
 `pm2` 预设，并支持自定义 CLI Profile），同时让构建、测试等短期有界任务继续留在 DeepSeek Harness 内执行。
 
 需要 DeepSeek Harness `0.2.3-alpha.4`（`>=0.2.3-alpha.4 <0.2.4-0`）以及至少一个可用的外部服务宿主 CLI。

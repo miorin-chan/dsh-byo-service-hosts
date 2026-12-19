@@ -12,7 +12,7 @@ import {
   type CommandExecutionResult,
   type SubprocessRunner,
 } from '../lib/driver.js'
-import { HERDR_PRESET, PM2_PRESET, TMUX_PRESET, WEZTERM_PRESET } from '../lib/presets.js'
+import { HERDR_CORE_PRESET, PM2_PRESET, TMUX_PRESET, WEZTERM_PRESET } from '../lib/presets.js'
 
 function mockRunner(options: {
   executables?: Record<string, string | undefined>
@@ -108,7 +108,7 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       assert.match(res.reason ?? '', /no mux socket/)
     }
 
-    // 6. herdr uses the hc CLI; --version must never wake a cold core, while
+    // 6. herdr-core uses the hc CLI; --version must never wake a cold core, while
     //    the core socket distinguishes ready from active without invoking hc.
     {
       const { runner, calls } = mockRunner({
@@ -119,7 +119,7 @@ describe('driver availability probing, discovery, and lifecycle', () => {
           return { exitCode: 1, stdout: '', stderr: '' }
         },
       })
-      const res = await probeHostAvailability(runner, HERDR_PRESET)
+      const res = await probeHostAvailability(runner, HERDR_CORE_PRESET)
       assert.equal(res.availability, 'ready')
       assert.deepEqual(calls[0], ['hc', '--version'])
       assert.equal(calls.some(argv => argv[1] === 'server'), false, 'availability probe must not start the core')
@@ -132,7 +132,7 @@ describe('driver availability probing, discovery, and lifecycle', () => {
           return { exitCode: 1, stdout: '', stderr: '' }
         },
       })
-      const active = await probeHostAvailability(activeRunner, HERDR_PRESET)
+      const active = await probeHostAvailability(activeRunner, HERDR_CORE_PRESET)
       assert.equal(active.availability, 'active')
       assert.deepEqual(activeCalls[0], ['hc', '--version'])
       assert.equal(activeCalls[1]?.[0], '/bin/sh')
@@ -158,9 +158,9 @@ describe('driver availability probing, discovery, and lifecycle', () => {
     assert.equal(tmuxParsed[0]?.container, 'work')
     assert.equal(tmuxParsed[0]?.command, 'pnpm dev')
 
-    const herdrParsed = parseDiscoverOutput(
-      'herdr',
-      HERDR_PRESET.discover!,
+    const herdrCoreParsed = parseDiscoverOutput(
+      'herdr-core',
+      HERDR_CORE_PRESET.discover!,
       JSON.stringify({
         hidden_finished: 2,
         terminals: [
@@ -184,15 +184,15 @@ describe('driver availability probing, discovery, and lifecycle', () => {
         ],
       }),
     )
-    assert.equal(herdrParsed.length, 2)
-    assert.equal(herdrParsed[0]?.handle, 't3v')
-    assert.equal(herdrParsed[0]?.label, 'dsh-web')
-    assert.equal(herdrParsed[0]?.container, 'repo / 1')
-    assert.equal(herdrParsed[0]?.cwd, '/tmp/dsh-hc-ws')
-    assert.equal(herdrParsed[0]?.command, 'zsh')
-    assert.equal(herdrParsed[0]?.status, 'live')
-    assert.equal(herdrParsed[1]?.handle, 't2q')
-    assert.equal(herdrParsed[1]?.label, 'other / 1')
+    assert.equal(herdrCoreParsed.length, 2)
+    assert.equal(herdrCoreParsed[0]?.handle, 't3v')
+    assert.equal(herdrCoreParsed[0]?.label, 'dsh-web')
+    assert.equal(herdrCoreParsed[0]?.container, 'repo / 1')
+    assert.equal(herdrCoreParsed[0]?.cwd, '/tmp/dsh-hc-ws')
+    assert.equal(herdrCoreParsed[0]?.command, 'zsh')
+    assert.equal(herdrCoreParsed[0]?.status, 'live')
+    assert.equal(herdrCoreParsed[1]?.handle, 't2q')
+    assert.equal(herdrCoreParsed[1]?.label, 'other / 1')
 
     const pm2Parsed = parseDiscoverOutput(
       'pm2',
@@ -216,7 +216,7 @@ describe('driver availability probing, discovery, and lifecycle', () => {
         return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
       },
     })
-    const hcSpawn = await spawnService(hcRunner, HERDR_PRESET, {
+    const hcSpawn = await spawnService(hcRunner, HERDR_CORE_PRESET, {
       id: 'dsh-x-web',
       name: 'web',
       title: 'repo:web',
@@ -286,16 +286,16 @@ describe('driver availability probing, discovery, and lifecycle', () => {
         return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
       },
     })
-    assert.deepEqual(await probeService(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: true })
+    assert.deepEqual(await probeService(hcRunner, HERDR_CORE_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: true })
     assert.equal(
-      await readServiceLogs(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', 2),
+      await readServiceLogs(hcRunner, HERDR_CORE_PRESET, { handle: 'p1' }, '/tmp', 2),
       'line2\nline3',
     )
     hcState = 'finished'
-    assert.deepEqual(await probeService(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: false })
-    await sendServiceInput(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', 'r')
+    assert.deepEqual(await probeService(hcRunner, HERDR_CORE_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: false })
+    await sendServiceInput(hcRunner, HERDR_CORE_PRESET, { handle: 'p1' }, '/tmp', 'r')
     assert.deepEqual(hcCalls.at(-1), ['hc', 'send', '--json', '--', 'p1', 'r'])
-    await stopServiceSlot(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp')
+    await stopServiceSlot(hcRunner, HERDR_CORE_PRESET, { handle: 'p1' }, '/tmp')
     assert.deepEqual(hcCalls.at(-1), ['hc', 'kill', 'p1', '--json'])
 
     const shellPreset = {

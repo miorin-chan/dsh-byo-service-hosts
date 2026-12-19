@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { normalizeConfig } from '../lib/config.js'
 import type { CommandExecutionResult, SubprocessRunner } from '../lib/driver.js'
 import { ServiceManager } from '../lib/manager.js'
-import { HERDR_PRESET } from '../lib/presets.js'
+import { HERDR_CORE_PRESET } from '../lib/presets.js'
 import { ServiceStore } from '../lib/store.js'
 
 function hcRunner(env: NodeJS.ProcessEnv): SubprocessRunner {
@@ -117,7 +117,7 @@ test('live isolated hc E2E: ready -> active, discovery, ensure/logs/send/crash/s
     throw new Error(`hc terminal "${address}" did not print ${JSON.stringify(marker)} within 3000ms (last=${JSON.stringify(last)})`)
   }
 
-  const config = normalizeConfig({ decisionMode: 'auto', readinessWindowMs: 1_200 }, [HERDR_PRESET])
+  const config = normalizeConfig({ decisionMode: 'auto', readinessWindowMs: 1_200 }, [HERDR_CORE_PRESET])
   const manager = new ServiceManager(
     config,
     runner,
@@ -176,7 +176,7 @@ test('live isolated hc E2E: ready -> active, discovery, ensure/logs/send/crash/s
     assert.equal(started.status, 'started')
     if (started.status === 'started') {
       assert.equal(started.readiness, 'matched')
-      assert.equal(started.host, 'herdr')
+      assert.equal(started.host, 'herdr-core')
       assert.match(started.locationHint, /hc attach /)
       created.push(started.handle)
     }

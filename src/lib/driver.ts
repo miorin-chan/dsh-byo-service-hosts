@@ -1,7 +1,7 @@
 /**
  * Declarative Host Profile driver over an abstract `SubprocessRunner`.
  *
- * Contains zero preset-specific branches: every built-in preset (`herdr`,
+ * Contains zero preset-specific branches: every built-in preset (`herdr-core`,
  * `wezterm`, `tmux`, `pm2`) and user-defined custom profile executes through
  * the same primitives.
  */
@@ -207,7 +207,7 @@ function collectJsonObjects(root: unknown, fields: DiscoverJsonFields, itemsPath
     )
   }
   // Recursively collect objects carrying any configured `handle` key so nested
-  // workspace/tab/pane trees (e.g. Herdr) parse without bespoke code.
+  // workspace/tab/pane trees parse without bespoke code.
   const found: Record<string, unknown>[] = []
   const visited = new Set<unknown>()
   const walk = (node: unknown): boolean => {

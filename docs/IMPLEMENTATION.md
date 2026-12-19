@@ -12,7 +12,7 @@
 | 模块路径 | 职责 | 依赖边界 |
 | --- | --- | --- |
 | `src/lib/config.ts` | 解析与校验插件配置（`decisionMode`、`preferredHost`、`readinessWindowMs`、`hosts` 覆写与自定义 Profile） | 纯 TypeScript，零宿主依赖 |
-| `src/lib/presets.ts` | 内置 `herdr`、`tmux`、`wezterm`、`pm2` 四套 `HostProfile` 预设与用户配置合并 | 仅依赖 `config.ts` |
+| `src/lib/presets.ts` | 内置 `herdr-core`、`tmux`、`wezterm`、`pm2` 四套 `HostProfile` 预设与用户配置合并 | 仅依赖 `config.ts` |
 | `src/lib/template.ts` | `argv` 占位符展开、安全 `{{id}}` 清洗（屏蔽 `.` / `:` 等 `tmux` 目标分隔符）、POSIX 单引号转义与跨 shell 退出哨兵封装 | 纯 TypeScript，零 I/O |
 | `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行双层主动可用性探测（`availabilityProbe` + `activityProbe`）、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
 | `src/lib/protocol.ts` | Host 与 Client 共享的提案与宿主状态通信协议类型（`LaunchProposal`、`HostCandidate`、`HostAvailability`、`LaunchDecision`、SSE 快照与 POST 负载） | 纯 TypeScript，零 DOM / Node 依赖 |
@@ -244,7 +244,7 @@ export interface WorkspaceRecord {
 
 以下四套预设均使用同一 `HostProfile` 数据结构，驱动层不包含按 `profile.id` 分支的硬编码逻辑：
 
-### 1. `herdr`（当前 herdr-core CLI `hc` 的持久终端工作区）
+### 1. `herdr-core`（通过 `hc` CLI 的持久终端工作区）
 
 - `cli`: `'hc'` · `formSummary`: `'持久终端 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
   `false` · `cleanupBeforeSpawn`: `false`
@@ -263,7 +263,7 @@ export interface WorkspaceRecord {
 - `logs`: `{ argv: ['hc', 'read', '{{handle}}', '--lines', '{{lines}}'] }`（管道输出为纯文本）
 - `stop`: `{ argv: ['hc', 'kill', '{{handle}}', '--json'] }`（已结束终端保留在 `hc` 历史中，可按需 `hc rm`）
 - `send`: `{ argv: ['hc', 'send', '--json', '--', '{{handle}}', '{{input}}'] }`
-- `locationHint`: `'herdr · terminal {{handle}} (hc attach {{handle}})'`
+- `locationHint`: `'herdr-core · terminal {{handle}} (hc attach {{handle}})'`
 
 ### 2. `tmux`（无头 TUI 复用器基线）
 
@@ -388,7 +388,7 @@ export interface WorkspaceRecord {
    - **默认宿主选中顺序**：`args.recommendedHost`（若已指定且 `available`） → 工作区历史 `preferences[name].hostId`
      （若 `available`） → 用户设置的 `config.preferredHost`（若 `available`） → `candidates`
      中**优先首个 `availability === 'active'`（当前活跃运行）的宿主**，再其次首个 `availability === 'ready'`（已安
-     装待命）的宿主（同档内按 `['herdr', 'wezterm', 'tmux', 'pm2', ...custom]` 顺序）；`unavailable` 宿主永不入选。
+     装待命）的宿主（同档内按 `['herdr-core', 'wezterm', 'tmux', 'pm2', ...custom]` 顺序）；`unavailable` 宿主永不入选。
    - **默认命令与子目录**：优先取模型本次传入的 `command` / `cwd`，省略时回落至工作区 `preferences[name]` 的上次记录。
 3. **决策路由**：
    - `decisionMode === 'auto'`：直接将上述默认推荐项转为 `LaunchDecision(action: 'confirm')`（若

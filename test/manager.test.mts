@@ -149,7 +149,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
       assert.equal(list.discovered[0]?.handle, 'user-dev:0.0')
       assert.equal(list.hiddenOtherWorkspaceCount, 1)
       assert.equal(list.hosts.find(h => h.id === 'tmux')?.availability, 'active')
-      assert.equal(list.hosts.find(h => h.id === 'herdr')?.availability, 'unavailable')
+      assert.equal(list.hosts.find(h => h.id === 'herdr-core')?.availability, 'unavailable')
 
       // Idempotent ensure reuses running lease without prompting
       const again = await manager.ensureService(canonWs, 's1', { name: 'api', command: 'node server.js' })

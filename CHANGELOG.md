@@ -4,7 +4,7 @@ All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this fi
 
 ## Unreleased
 
-- Migrate the built-in `herdr` preset to the current `hc` (herdr-core)
+- Rename the built-in preset to `herdr-core` (no legacy alias) and migrate it to the current `hc` (herdr-core)
   CLI commands (`hc run` / `get` / `read` / `kill` / `send`) with a non-waking core-socket activity probe.
 - Redesign the launch card and plugin detail settings around native DSH components and styling:
   replace the host card grid with a native host menu, remove raw probe logs and verbose copy,

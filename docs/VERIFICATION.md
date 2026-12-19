@@ -87,11 +87,11 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
 - **UX 评审**：通过子代理完成一次独立评审。
   评审指出的焦点接管与内联校验问题已在本轮修复并在真实页面复验；其余为可选打磨项，不影响交付。
 
-## 5. `herdr` 预设迁移至 `hc` CLI（2026-12-19，DSH 0.3.0-rc.4）
+## 5. `herdr-core` 预设迁移至 `hc` CLI（2026-12-19，DSH 0.3.0-rc.4）
 
 本机 Herdr 当前通过 `hc`（`herdr-core 0.1.23`，`/Users/arctic/.local/bin/hc`）提供 CLI；
 旧 `herdr` 命令已不在 PATH，且其 `status` / `tab` / `pane` 子命令与当前协议不一致。
-本轮将内置 `herdr` 预设改为调用 `hc`：
+本轮将内置预设改为调用 `hc` 并命名为 `herdr-core`，不保留旧的 `herdr` ID 或兼容别名：
 
 - 在隔离的 `HC_SESSION` / `XDG_*` 环境中实测，
   `hc server status` 会按需启动 cold core（创建套接字并启动 `herdr-core` 进程），
@@ -101,13 +101,13 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
 - **静态与单测**：`npm run build && npm run check` 通过；27 项单元测试中 25 项通过，
   2 项隔离实机测试（`tmux` 与新增的 `hc`）因 DSH 沙箱禁止外部宿主 fork 子进程而按预期跳过，0 失败；`tsc` 0 错误；
   `build.mjs --check` 全部最新；`sync-types.mjs --check` 匹配 DSH `0.3.0-rc.4`。
-- **真实 core 端到端验证**（使用当前 `default` 会话，临时工作区与服务，
-  结束时 `hc kill` + `hc rm` 清理）：`probeHosts()` 返回 `herdr` `availability: "active"`；
+- **真实 core 端到端验证**（使用当前 `default` 会话，临时工作区与服务，结束时 `hc kill` + `hc rm` 清理）：
+  `probeHosts()` 返回 `{"id":"herdr-core","label":"herdr-core","launchMode":"exec","availability":"active"}`；
   `ensureService()` 以 `echo HC_READY; read line; echo GOT:$line; sleep 30` 启动并命中 `readyPattern: "HC_READY"`，
-  返回句柄 `t41` 与 `locationHint: "herdr · terminal t41 (hc attach t41)"`；再次调用命中 `already_running`；
+  返回句柄 `t43` 与 `locationHint: "herdr-core · terminal t43 (hc attach t43)"`；再次调用命中 `already_running`；
   `sendInput("ping")` 后日志包含 `HC_READY`、`ping` 与 `GOT:ping`；`readLogs()` 返回 `running`；
   工作区列表仅保留该托管服务并隐藏 5 个其他工作区现场；`stopService()` 返回 `stopped`；
   立即退出的故障命令返回 `failed` 且捕获到 `CRASH_ME`。
-- **隔离 `hc` 实机测试**：新增 `test/herdr-live.test.mts`，
+- **隔离 `hc` 实机测试**：新增 `test/herdr-core-live.test.mts`，
   在独立 `HC_SESSION` 与 `/tmp` 短路径下验证 `ready → active` 探测、工作区发现、启动/幂等/日志/输入/停止与秒崩日志；
   沙箱禁止宿主 fork 时自动跳过，在允许启动外部进程的环境可直接运行。

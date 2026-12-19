@@ -3,7 +3,7 @@
 [简体中文](README.zh.md)
 
 Delegates dev servers, file watchers, and local daemons to your own external Service Host
-(`herdr`, `wezterm`, `tmux`, `pm2`, or custom CLI profiles) while keeping short, bounded
+(`herdr-core`, `wezterm`, `tmux`, `pm2`, or custom CLI profiles) while keeping short, bounded
 commands inside DeepSeek Harness.
 
 Requires DeepSeek Harness `0.2.3-alpha.4` (`>=0.2.3-alpha.4 <0.2.4-0`) and at least one
