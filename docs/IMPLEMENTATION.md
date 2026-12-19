@@ -67,7 +67,7 @@ export type ActivityProbeSpec =
 export interface HostProfile {
   readonly id: string
   readonly label: string
-  /** 面向方案卡展示的短形态说明，如 `持久终端窗格 · shell`、`后台守护进程 · exec`。 */
+  /** 面向工具输出与状态展示的短形态说明，如 `持久终端窗格 · shell`、`后台守护进程 · exec`。 */
   readonly formSummary: string
   readonly enabled: boolean
   /** 用于定位可执行文件的命令名或路径（经 `ctx.subprocess.resolveExecutable` 解析）。 */
@@ -361,14 +361,16 @@ export interface WorkspaceRecord {
   `ctx.slots.inject('conversation.composer', () => ctx.slots.register({ name: 'conversation.composer', priority: 1, select: ({ pendingInteraction }) => ... }, ServiceLaunchComposer))`
   在当前会话底部输入区原位渲染单屏卡片：
   - 全部控件复用 `@deepseek-ai/dsh-client-ui-primitives`（`Input`、`Button`、`StateDot`、
-    主题 `--dsw-*` token），不引入私有源码复制；
-  - 预填推荐的 `name`、预选推荐的 `hostId`（并列展示每个候选宿主的 `label`、`formSummary` 与可用/不可用状态点）、
-    预填 `command` 与 `cwd`，前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
-  - 支持 `Enter` 快捷确认（在焦点未处于非法状态时提交）与 `Esc` 取消；收到 Host SSE 撤回或取消事件时立即移除待决载体，
-    恢复原生输入框。
+    `Menu`、`MenuItemButton`、主题 `--dsw-*` token），不引入私有源码复制；卡片本身沿用宿主 composer 卡片的宽度、
+    圆角、背景与阴影 token；
+  - 预填推荐的 `name`、`hostId`（通过原生 `Menu` 下拉展示每个候选宿主的 `label`、三态 `StateDot` 与状态文案，
+    不可用项禁用并以简短说明作为禁用原因）、`command` 与 `cwd`，不展示原始探测输出与形态说明；
+    前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
+  - 出现时将焦点移入名称字段，使 `Enter` 快捷确认（在焦点未处于非法状态时提交）与 `Esc` 取消无需先点击卡片即可生效；
+    名称或命令被改为非法值时在字段下方就地显示校验提示；收到 Host SSE 撤回或取消事件时立即移除待决载体，恢复原生输入框。
 - 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供三行平铺设置：
-  `decisionMode`（`SegmentedControl`：`ask` / `auto`）、`preferredHost`（`Menu` + 实时可用性 `StateDot`）、
-  `readinessWindowMs`（`Input` + 重置 `Button`）。
+  `decisionMode`（`SegmentedControl`：`ask` / `auto`）、`preferredHost`（`Menu` + 实时可用性状态文案）、
+  `readinessWindowMs`（`Input` + 32×32 重置图标 `Button`）；行首不放图标，说明文字保持单行简短。
 
 ### 推荐计算、决策路由与生命周期不变量
 

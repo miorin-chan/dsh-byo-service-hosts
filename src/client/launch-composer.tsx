@@ -1,17 +1,18 @@
 /**
  * Interactive Launch Proposal card mounted on `conversation.composer`.
  *
- * Pre-fills the recommended service name, Service Host (with 3-state live
- * availability and form summary), command, and working directory while letting
- * the user edit any field before confirming or cancelling.
+ * Shows the recommended host, name, command, and working directory in a compact
+ * native card so the user can confirm or edit the launch scheme before it starts.
  */
 
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Button,
+  IconChevronDownOutlineRegular,
   Input,
+  Menu,
+  MenuItemButton,
   StateDot,
-  Tag,
   type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
@@ -21,7 +22,6 @@ import {
   isValidServiceName,
   type DecideApiResponse,
   type HostAvailability,
-  type HostCandidate,
   type LaunchDecision,
   type LaunchProposal,
 } from '../lib/protocol.js'
@@ -49,71 +49,57 @@ declare module '@deepseek-ai/dsh-client-ui-session/client' {
 }
 
 export const LAUNCH_COMPOSER_STYLES = `
+.dsh-bsh-frame {
+  display: flex;
+  justify-content: center;
+  padding: 6px calc(var(--dsh-composer-side-clearance, 16px) + 16px) 10px;
+}
+
 .dsh-bsh-card {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: var(--dsw-alias-radius-lg, 14px);
-  border: 1px solid var(--dsw-alias-border-primary);
-  background: var(--dsw-alias-bg-surface, var(--dsw-alias-bg-primary));
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--dsh-chat-content-width, 760px);
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-3));
+  box-shadow: var(--dsw-elevation-panel, 0 0 0 0.5px var(--dsw-alias-border-l2));
   color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-alias-shadow-sm, none);
 }
 
 .dsh-bsh-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.dsh-bsh-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  padding: 18px 24px 0;
 }
 
 .dsh-bsh-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
   color: var(--dsw-alias-label-primary);
 }
 
-.dsh-bsh-subtitle {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.dsh-bsh-hint {
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
+.dsh-bsh-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 24px 0;
 }
 
 .dsh-bsh-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px 12px;
-}
-
-@container (max-width: 520px) {
-  .dsh-bsh-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  min-width: 0;
 }
 
 .dsh-bsh-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -122,102 +108,57 @@ export const LAUNCH_COMPOSER_STYLES = `
 }
 
 .dsh-bsh-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.dsh-bsh-mono input {
-  font-family: var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-}
-
-.dsh-bsh-hosts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-@container (max-width: 520px) {
-  .dsh-bsh-hosts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.dsh-bsh-host-option {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: var(--dsw-alias-radius-md, 10px);
-  border: 1px solid var(--dsw-alias-border-primary);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-
-@media (hover: hover) {
-  .dsh-bsh-host-option:not(:disabled):hover {
-    border-color: var(--dsw-alias-border-hover, var(--dsw-alias-label-tertiary));
-    background: var(--dsw-alias-bg-hover, transparent);
-  }
-}
-
-.dsh-bsh-host-option[data-selected="true"] {
-  border-color: var(--dsw-alias-accent-primary, var(--dsw-alias-label-primary));
-  background: var(--dsw-alias-bg-selected, var(--dsw-alias-bg-hover, transparent));
-}
-
-.dsh-bsh-host-option:disabled {
-  opacity: 0.56;
-  cursor: not-allowed;
-}
-
-.dsh-bsh-host-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.dsh-bsh-host-name-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dsh-bsh-host-name {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--dsw-alias-label-primary);
 }
 
-.dsh-bsh-host-state {
-  font-size: 11px;
+.dsh-bsh-card .dsh-bsh-input {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.dsh-bsh-card .dsh-bsh-mono input {
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.dsh-bsh-card .dsh-bsh-select-wrap {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.dsh-bsh-card .dsh-bsh-select {
+  width: 100%;
+  height: 32px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+}
+
+.dsh-bsh-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-bsh-chevron {
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.dsh-bsh-host-summary {
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.dsh-bsh-host-reason {
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--dsw-alias-status-danger, var(--dsw-alias-label-tertiary));
 }
 
 .dsh-bsh-error {
   margin: 0;
   font-size: 12px;
-  line-height: 1.4;
-  color: var(--dsw-alias-status-danger, var(--dsw-alias-label-primary));
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .dsh-bsh-actions {
@@ -225,6 +166,13 @@ export const LAUNCH_COMPOSER_STYLES = `
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  padding: 16px 24px 18px;
+}
+
+@media (pointer: coarse) {
+  .dsh-bsh-card .dsh-bsh-field input {
+    font-size: 16px;
+  }
 }
 `
 
@@ -269,35 +217,50 @@ export type ServiceLaunchComposerProps = {
 export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps) {
   const { proposal } = matched
   const [name, setName] = useState(proposal.recommendedName)
-  const [hostId, setHostId] = useState(() => initialHostId(proposal))
+  const [selectedHostId, setSelectedHostId] = useState(() => initialHostId(proposal))
   const [command, setCommand] = useState(proposal.recommendedCommand)
   const [cwd, setCwd] = useState(proposal.recommendedCwd)
+  const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
 
   const nameId = useId()
+  const hostFieldId = useId()
   const commandId = useId()
   const cwdId = useId()
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setName(proposal.recommendedName)
-    setHostId(initialHostId(proposal))
+    setSelectedHostId(initialHostId(proposal))
     setCommand(proposal.recommendedCommand)
     setCwd(proposal.recommendedCwd)
+    setHostMenuOpen(false)
     setSubmitting(false)
     setError(undefined)
+    const input = nameInputRef.current
+    if (input !== null && typeof input.focus === 'function') input.focus()
   }, [matched.key, proposal])
 
   const availableCandidates = proposal.candidates.filter(c => c.available)
+  const selectedCandidate = proposal.candidates.find(c => c.id === selectedHostId)
+  const selectedHost = selectedCandidate?.available === true ? selectedCandidate : undefined
   const trimmedName = name.trim()
   const trimmedCommand = command.trim()
   const trimmedCwd = cwd.trim() || '.'
-  const selectedCandidate: HostCandidate | undefined = proposal.candidates.find(c => c.id === hostId)
 
   const nameValid = isValidServiceName(trimmedName)
   const commandValid = trimmedCommand.length > 0
-  const hostValid = selectedCandidate !== undefined && selectedCandidate.available
+  const hostValid = selectedHost !== undefined
   const canConfirm = !submitting && nameValid && commandValid && hostValid
+  const showNameError = !nameValid && name !== proposal.recommendedName
+  const showCommandError = !commandValid && command !== proposal.recommendedCommand
+  const nameErrorId = `${nameId}-error`
+  const commandErrorId = `${commandId}-error`
+
+  const selectedHostLabel = selectedHost !== undefined
+    ? `${selectedHost.label} · ${t(availabilityLabelKey(selectedHost.availability))}`
+    : t('hostSelect')
 
   const handleConfirm = async (): Promise<void> => {
     if (submitting) return
@@ -305,7 +268,7 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
       setError(t('validationName'))
       return
     }
-    if (!hostValid) {
+    if (selectedHost === undefined) {
       setError(t('validationHost'))
       return
     }
@@ -320,7 +283,7 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
         proposalId: proposal.proposalId,
         action: 'confirm',
         name: trimmedName,
-        hostId,
+        hostId: selectedHost.id,
         command: trimmedCommand,
         cwd: trimmedCwd,
       })
@@ -354,151 +317,156 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       void handleCancel()
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      const target = event.target as HTMLElement | null
-      if (target?.tagName === 'BUTTON') return
-      event.preventDefault()
-      if (canConfirm) void handleConfirm()
-    }
+    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+    const target = event.target as HTMLElement | null
+    if (target !== null && target.closest('button, a[href], [role="button"], [role="menuitem"]') !== null) return
+    event.preventDefault()
+    if (canConfirm) void handleConfirm()
   }
 
   return (
-    <div
-      className="dsh-bsh-card"
-      data-dsh-byo-service-launch=""
-      role="region"
-      aria-label={t(titleKeyForIntent(proposal.intent))}
-      onKeyDown={onKeyDown}
-    >
-      <div className="dsh-bsh-header">
-        <div className="dsh-bsh-title-group">
+    <div className="dsh-bsh-frame">
+      <div
+        className="dsh-bsh-card"
+        data-dsh-byo-service-launch=""
+        role="region"
+        aria-label={t(titleKeyForIntent(proposal.intent))}
+        onKeyDown={onKeyDown}
+      >
+        <div className="dsh-bsh-header">
           <h3 className="dsh-bsh-title">{t(titleKeyForIntent(proposal.intent))}</h3>
-          <p className="dsh-bsh-subtitle">{t('proposalSubtitle')}</p>
         </div>
-        <span className="dsh-bsh-hint">{t('shortcutHint')}</span>
-      </div>
 
-      <div className="dsh-bsh-field">
-        <span className="dsh-bsh-label">{t('fieldHost')}</span>
-        {availableCandidates.length === 0 && (
-          <p className="dsh-bsh-error" role="alert">{t('noAvailableHost')}</p>
-        )}
-        <div className="dsh-bsh-hosts" role="radiogroup" aria-label={t('fieldHost')}>
-          {proposal.candidates.map(candidate => {
-            const selected = candidate.id === hostId && candidate.available
-            return (
-              <button
-                key={candidate.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={submitting || !candidate.available}
-                className="dsh-bsh-host-option"
-                data-host-id={candidate.id}
-                data-availability={candidate.availability}
-                data-selected={selected ? 'true' : 'false'}
-                onClick={() => {
-                  if (!candidate.available || submitting) return
-                  setHostId(candidate.id)
+        <div className="dsh-bsh-body">
+          <div className="dsh-bsh-grid">
+            <div className="dsh-bsh-field">
+              <label className="dsh-bsh-label" htmlFor={nameId}>{t('fieldName')}</label>
+              <Input
+                ref={nameInputRef}
+                id={nameId}
+                className="dsh-bsh-input"
+                value={name}
+                disabled={submitting}
+                onChange={event => {
+                  setName(event.target.value)
                   setError(undefined)
                 }}
+                aria-invalid={!nameValid || undefined}
+                aria-describedby={showNameError ? nameErrorId : undefined}
+              />
+              {showNameError && (
+                <p id={nameErrorId} className="dsh-bsh-error">{t('validationName')}</p>
+              )}
+            </div>
+
+            <div className="dsh-bsh-field">
+              <label className="dsh-bsh-label" htmlFor={hostFieldId}>{t('fieldHost')}</label>
+              <Menu
+                open={hostMenuOpen}
+                onClose={() => { setHostMenuOpen(false) }}
+                portal
+                autoFocus
+                minWidthFromAnchor
+                className="dsh-bsh-select-wrap"
+                anchor={
+                  <Button
+                    id={hostFieldId}
+                    variant="outline"
+                    className="dsh-bsh-select"
+                    disabled={submitting}
+                    aria-haspopup="menu"
+                    aria-expanded={hostMenuOpen}
+                    onClick={() => { setHostMenuOpen(prev => !prev) }}
+                  >
+                    <span className="dsh-bsh-select-label">{selectedHostLabel}</span>
+                    <IconChevronDownOutlineRegular size={12} className="dsh-bsh-chevron" aria-hidden="true" />
+                  </Button>
+                }
               >
-                <span className="dsh-bsh-host-top">
-                  <span className="dsh-bsh-host-name-row">
-                    <StateDot state={stateDotForAvailability(candidate.availability)} size={8} />
-                    <span className="dsh-bsh-host-name">{candidate.label}</span>
-                  </span>
-                  <span className="dsh-bsh-host-name-row">
-                    {candidate.recommended && candidate.available && (
-                      <Tag tone="info">{t('hostRecommended')}</Tag>
-                    )}
-                    <span className="dsh-bsh-host-state">
-                      {t(availabilityLabelKey(candidate.availability))}
-                    </span>
-                  </span>
-                </span>
-                <span className="dsh-bsh-host-summary">{candidate.formSummary}</span>
-                {!candidate.available && candidate.unavailableReason !== undefined && (
-                  <span className="dsh-bsh-host-reason">{candidate.unavailableReason}</span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      </div>
+                {proposal.candidates.map(candidate => (
+                  <MenuItemButton
+                    key={candidate.id}
+                    icon={<StateDot state={stateDotForAvailability(candidate.availability)} size={8} />}
+                    current={candidate.id === selectedHostId && candidate.available}
+                    disabled={!candidate.available || submitting}
+                    disabledReason={!candidate.available ? t('hostUnavailableHint') : undefined}
+                    onSelect={() => {
+                      if (!candidate.available || submitting) return
+                      setSelectedHostId(candidate.id)
+                      setHostMenuOpen(false)
+                      setError(undefined)
+                    }}
+                  >
+                    {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
+                  </MenuItemButton>
+                ))}
+              </Menu>
+              {availableCandidates.length === 0 && (
+                <p className="dsh-bsh-error" role="alert">{t('noAvailableHost')}</p>
+              )}
+            </div>
 
-      <div className="dsh-bsh-grid">
-        <div className="dsh-bsh-field">
-          <label className="dsh-bsh-label" htmlFor={nameId}>{t('fieldName')}</label>
-          <Input
-            id={nameId}
-            value={name}
+            <div className="dsh-bsh-field">
+              <label className="dsh-bsh-label" htmlFor={cwdId}>{t('fieldCwd')}</label>
+              <Input
+                id={cwdId}
+                className="dsh-bsh-input dsh-bsh-mono"
+                value={cwd}
+                disabled={submitting}
+                onChange={event => {
+                  setCwd(event.target.value)
+                  setError(undefined)
+                }}
+              />
+            </div>
+
+            <div className="dsh-bsh-field dsh-bsh-field-full">
+              <label className="dsh-bsh-label" htmlFor={commandId}>{t('fieldCommand')}</label>
+              <Input
+                id={commandId}
+                className="dsh-bsh-input dsh-bsh-mono"
+                value={command}
+                disabled={submitting}
+                onChange={event => {
+                  setCommand(event.target.value)
+                  setError(undefined)
+                }}
+                aria-invalid={!commandValid || undefined}
+                aria-describedby={showCommandError ? commandErrorId : undefined}
+              />
+              {showCommandError && (
+                <p id={commandErrorId} className="dsh-bsh-error">{t('validationCommand')}</p>
+              )}
+            </div>
+          </div>
+
+          {error !== undefined && (
+            <p className="dsh-bsh-error" role="alert">{error}</p>
+          )}
+        </div>
+
+        <div className="dsh-bsh-actions">
+          <Button
+            variant="outline"
             disabled={submitting}
-            onChange={event => {
-              setName(event.target.value)
-              setError(undefined)
-            }}
-            aria-invalid={!nameValid || undefined}
-          />
+            onClick={() => { void handleCancel() }}
+          >
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!canConfirm}
+            onClick={() => { void handleConfirm() }}
+          >
+            {submitting ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}
+          </Button>
         </div>
-
-        <div className="dsh-bsh-field">
-          <label className="dsh-bsh-label" htmlFor={cwdId}>{t('fieldCwd')}</label>
-          <Input
-            id={cwdId}
-            className="dsh-bsh-mono"
-            value={cwd}
-            disabled={submitting}
-            onChange={event => {
-              setCwd(event.target.value)
-              setError(undefined)
-            }}
-          />
-        </div>
-
-        <div className="dsh-bsh-field dsh-bsh-field-full">
-          <label className="dsh-bsh-label" htmlFor={commandId}>{t('fieldCommand')}</label>
-          <Input
-            id={commandId}
-            className="dsh-bsh-mono"
-            value={command}
-            disabled={submitting}
-            onChange={event => {
-              setCommand(event.target.value)
-              setError(undefined)
-            }}
-            aria-invalid={!commandValid || undefined}
-          />
-        </div>
-      </div>
-
-      {error !== undefined && (
-        <p className="dsh-bsh-error" role="alert">{error}</p>
-      )}
-
-      <div className="dsh-bsh-actions">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={submitting}
-          onClick={() => { void handleCancel() }}
-        >
-          {t('cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={!canConfirm}
-          onClick={() => { void handleConfirm() }}
-        >
-          {submitting ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}
-        </Button>
       </div>
     </div>
   )

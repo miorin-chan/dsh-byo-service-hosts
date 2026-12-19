@@ -1,13 +1,14 @@
 # 实机验证记录
 
-本文记录 `@miorin/dsh-byo-service-hosts@0.1.0` 在 macOS 本机环境与 DeepSeek Harness `0.2.3-alpha.4`
-下的自动化测试、外部宿主真机验证与 DSH Web 无头浏览器金丝雀检查结果（记录日期：2026-12-09）。
+本文记录 `@miorin/dsh-byo-service-hosts@0.1.0` 在 macOS 本机环境与 DeepSeek Harness `0.2.3-alpha.4` 下的自动化测试、
+外部宿主真机验证与 DSH Web 无头浏览器金丝雀检查结果（记录日期：2026-12-09）。
 
 ## 环境基线
 
 - **DSH 运行时**：DeepSeek Harness `0.2.3-alpha.4`（`/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh`）
 - **Cordis**：`@deepseek-ai/cordis@4.2.0-alpha.3`
-- **本机外部宿主 CLI**：`tmux 3.8`（`/opt/homebrew/bin/tmux`）、`wezterm 20240203-110809-5046fc22`（`/opt/homebrew/bin/wezterm`）；`herdr` 与 `pm2` 未安装
+- **本机外部宿主 CLI**：`tmux 3.8`（`/opt/homebrew/bin/tmux`）、
+  `wezterm 20240203-110809-5046fc22`（`/opt/homebrew/bin/wezterm`）；`herdr` 与 `pm2` 未安装
 
 ## 1. 静态检查与单元测试
 
@@ -27,7 +28,8 @@
 在本机直接执行 `probeHosts()` 探测全部 4 个内置预设，输出如下：
 
 - `herdr`：`unavailable`（`"herdr" not found on PATH`）
-- `wezterm`：`unavailable`（`wezterm cli --no-auto-start list --format json` 返回无法连接 mux socket，未意外拉起 WezTerm GUI）
+- `wezterm`：`unavailable`（`wezterm cli --no-auto-start list --format json` 返回无法连接 mux socket，
+  未意外拉起 WezTerm GUI）
 - `tmux`：`ready`（`tmux -V` 返回 `tmux 3.8`，`tmux list-sessions` 检测到无运行中服务且未唤醒冷 daemon）
 - `pm2`：`unavailable`（`"pm2" not found on PATH`）
 
@@ -38,7 +40,9 @@
 - **结果**：1/1 通过（0 skipped，0 failed，耗时约 534 ms）。
 - **验证覆盖**：
   1. 隔离 socket（`tmux -L dsh-byo-test-<id> -f /dev/null`）初始态探测为 `ready`；
-  2. 拉起工作区内/外两个未托管会话后，宿主跃迁为 `active`，`listWorkspace` 仅在 `discovered` 中返回当前工作区子目录会话，另一工作区会话被正确计入 `hiddenOtherWorkspaceCount: 1`；
+  2. 拉起工作区内/外两个未托管会话后，宿主跃迁为 `active`，
+     `listWorkspace` 仅在 `discovered` 中返回当前工作区子目录会话，
+     另一工作区会话被正确计入 `hiddenOtherWorkspaceCount: 1`；
   3. `service_ensure`（`auto` 模式 + `readyPattern`）启动成功并命中就绪特征，再次调用命中 `already_running` 幂等复用；
   4. `service_send` 注入交互文本后，`service_logs` 非消费式读取到完整输出与注入回显；
   5. `service_stop` 正常清理会话并释放软租约；
@@ -65,3 +69,20 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
 ```
 
 三个页面状态（`hero`、`session`、`plugins`）全部 0 崩溃、0 模块加载错误、0 槽位退位、0 选择器漂移。
+
+## 4. 界面重设计实机验证（2026-12-19，DSH 0.3.0-rc.4）
+
+本次验证针对启动方案确认卡（`conversation.composer`）与详情页设置面板的重设计：在一次性 `DSH_HOME` 中链接本地插件源码，
+使用本地模型夹具触发真实 `service_ensure` 启动提案，并在无头 Chrome 中检查真实页面。
+
+- **静态与单测**：`npm run check` 通过（26/26 单测，含新增的方案卡内联校验测试；类型检查、构建产物与版本钉住一致）。
+- **启动方案卡（浅色/深色，1440px）**：方案卡使用原生卡片 token、`Input`、`Button`、`StateDot` 与 `Menu` 下拉；
+  宿主菜单列出 `herdr` / `wezterm` / `tmux` / `pm2` 三态，不可用项禁用且不显示原始探测日志。
+  出现时焦点自动进入名称字段；将名称改为非法值时就地显示校验提示；未先点击卡片直接按 `Esc` 可取消并恢复原生输入框。
+  真实页面无 console 异常。
+- **详情页设置（浅色/深色，1440px）**：三行平铺设置无行首图标、说明收敛为单行；首选宿主下拉列出实时可用性，
+  切换后保存成功；启动观察窗口提交 `2500` 后点击重置图标恢复为 `4000`。
+- **窄屏（390×844，触屏模拟，浅色）**：方案卡与设置面板均无横向溢出；字段自动折为单列，操作按钮可见。
+  命令单行输入在触屏下保留原生 16px 字号，可在输入框内横向滚动查看完整命令。
+- **UX 评审**：通过子代理完成一次独立评审。
+  评审指出的焦点接管与内联校验问题已在本轮修复并在真实页面复验；其余为可选打磨项，不影响交付。

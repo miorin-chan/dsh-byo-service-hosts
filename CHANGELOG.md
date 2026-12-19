@@ -2,6 +2,13 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
+## Unreleased
+
+- Redesign the launch card and plugin detail settings around native DSH components and styling:
+  replace the host card grid with a native host menu, remove raw probe logs and verbose copy,
+  and simplify the detail page.
+- Update the eight-locale UI copy and concise unavailable-host cues.
+
 ## 0.1.1 — 2026-12-15
 
 - Resolve service hosts through workingDirectory.host on DSH 0.3.0.

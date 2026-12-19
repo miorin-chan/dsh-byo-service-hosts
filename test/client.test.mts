@@ -25,8 +25,8 @@ const IconStub = (props: Record<string, unknown>) => React.createElement('svg', 
 const primitivesStub = {
   Button: ({ children, icon, ...rest }: Record<string, unknown>) =>
     React.createElement('button', rest, icon as React.ReactNode, children as React.ReactNode),
-  Input: ({ icon, className, ...rest }: Record<string, unknown>) =>
-    React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', rest)),
+  Input: React.forwardRef(({ icon, className, ...rest }: Record<string, unknown>, ref) =>
+    React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', { ...rest, ref }))),
   StateDot: (props: Record<string, unknown>) => React.createElement('span', { 'data-state': props.state }),
   Tag: ({ children, tone }: Record<string, unknown>) =>
     React.createElement('span', { 'data-tag-tone': tone }, children as React.ReactNode),
@@ -52,9 +52,10 @@ const primitivesStub = {
       opt.label,
     )),
   ),
-  Menu: ({ anchor, items, onSelect }: {
+  Menu: ({ anchor, items = [], children, onSelect }: {
     anchor: React.ReactNode
-    items: Array<{ id: string; label?: string; type?: string }>
+    items?: Array<{ id: string; label?: string; type?: string }>
+    children?: React.ReactNode
     onSelect: (id: string) => void
   }) => React.createElement(
     'div',
@@ -68,7 +69,24 @@ const primitivesStub = {
         onClick: () => onSelect(item.id),
       }, item.label),
     ),
+    children,
   ),
+  MenuItemButton: ({ children, icon, disabled, disabledReason, current, onSelect }: {
+    children?: React.ReactNode
+    icon?: React.ReactNode
+    disabled?: boolean
+    disabledReason?: string
+    current?: boolean
+    onSelect: () => void
+  }) => React.createElement('button', {
+    type: 'button',
+    role: 'menuitem',
+    'data-menu-item': typeof children === 'string' ? children : undefined,
+    disabled,
+    'data-disabled-reason': disabledReason,
+    'data-current': current === true ? 'true' : undefined,
+    onClick: () => { if (!disabled) onSelect() },
+  }, icon, children),
   IconAlarmClockOutlineMedium: IconStub,
   IconChevronDownOutlineRegular: IconStub,
   IconRefreshOutlineRegular: IconStub,
@@ -201,12 +219,16 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       )
     })
 
-    // Unavailable host button is disabled
-    const herdrBtn = renderer.root.find(node => node.type === 'button' && node.props['data-host-id'] === 'herdr')
-    assert.equal(herdrBtn.props.disabled, true)
+    // Unavailable host option is disabled and explains itself.
+    const menuItems = renderer.root.findAll(node => node.type === 'button' && node.props.role === 'menuitem')
+    const herdrItem = menuItems.find(node => String(node.props['data-menu-item']).startsWith('Herdr'))
+    assert.ok(herdrItem)
+    assert.equal(herdrItem.props.disabled, true)
+    assert.equal(herdrItem.props['data-disabled-reason'], 'hostUnavailableHint')
 
-    // Switch to PM2 and edit name + command + cwd
-    const pm2Btn = renderer.root.find(node => node.type === 'button' && node.props['data-host-id'] === 'pm2')
+    // Switch to PM2 and edit name + command + cwd.
+    const pm2Item = menuItems.find(node => String(node.props['data-menu-item']).startsWith('PM2'))
+    assert.ok(pm2Item)
     const inputs = renderer.root.findAllByType('input')
     assert.equal(inputs.length, 3)
     assert.equal(inputs[0]!.props.value, 'web')
@@ -214,7 +236,7 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     assert.equal(inputs[2]!.props.value, 'pnpm dev')
 
     await act(async () => {
-      pm2Btn.props.onClick()
+      pm2Item.props.onClick()
       inputs[0]!.props.onChange({ target: { value: 'api-v2' } })
       inputs[1]!.props.onChange({ target: { value: 'apps/api' } })
       inputs[2]!.props.onChange({ target: { value: 'node index.js' } })
@@ -243,11 +265,38 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     await act(async () => {
       renderer.update(React.createElement(plugin.ServiceLaunchComposer, { matched: pending2, t: tStub }))
     })
-    const cancelBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'outline')
+    const cancelBtn = renderer.root.find(node =>
+      node.type === 'button' && node.props.variant === 'outline' && node.children.includes('cancel'))
     await act(async () => {
       cancelBtn.props.onClick()
     })
     assert.deepEqual(cancelled, [{ proposalId: 'p-1', action: 'cancel' }])
+    await act(async () => { renderer.unmount() })
+  })
+
+  test('ServiceLaunchComposer shows inline validation feedback for edited invalid fields', async () => {
+    const pending = new plugin.PendingServiceLaunch(sampleProposal(), async () => ({ ok: true }))
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, { matched: pending, t: tStub }),
+      )
+    })
+
+    const inputs = renderer.root.findAllByType('input')
+    await act(async () => {
+      inputs[0]!.props.onChange({ target: { value: 'Bad Name' } })
+    })
+    assert.ok(renderer.root.findAll(node => node.type === 'p' && node.children.includes('validationName')).length > 0)
+
+    await act(async () => {
+      inputs[2]!.props.onChange({ target: { value: '' } })
+    })
+    assert.ok(renderer.root.findAll(node => node.type === 'p' && node.children.includes('validationCommand')).length > 0)
+
+    const launchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
+    assert.equal(launchBtn.props.disabled, true)
     await act(async () => { renderer.unmount() })
   })
 

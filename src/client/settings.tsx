@@ -6,11 +6,8 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import {
   Button,
-  IconAlarmClockOutlineMedium,
   IconChevronDownOutlineRegular,
   IconRefreshOutlineRegular,
-  IconShieldOutlineMedium,
-  IconWindowOutlineMedium,
   Input,
   Menu,
   SegmentedControl,
@@ -64,8 +61,6 @@ const EXTRA_STYLES = `
   max-width: 100%;
 }
 .dsh-bsh-select-trigger {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   max-width: min(260px, 100%);
   min-width: 0;
@@ -81,7 +76,7 @@ const EXTRA_STYLES = `
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-bsh-readiness-input {
-  width: 112px;
+  width: 128px;
 }
 .dsh-bsh-readiness-input input {
   font-variant-numeric: tabular-nums;
@@ -239,7 +234,7 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
     >
       <KnobRow
         aria-busy={saveDecisionMode.pending !== undefined || status === 'loading' || undefined}
-        icon={<IconShieldOutlineMedium size={16} />}
+        wrap="wide"
         title={t('decisionModeLabel')}
         titleFor={`${modeId}-${activeMode}`}
         indicator={(saveDecisionMode.pending !== undefined || status === 'loading') && <StateDot state="ongoing" size={12} />}
@@ -267,7 +262,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
 
       <KnobRow
         aria-busy={savePreferredHost.pending !== undefined || refreshingHosts || status === 'loading' || undefined}
-        icon={<IconWindowOutlineMedium size={16} />}
         title={t('preferredHostLabel')}
         titleFor={hostId}
         indicator={(savePreferredHost.pending !== undefined || refreshingHosts || status === 'loading')
@@ -301,6 +295,7 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
                   disabled={!canEdit}
                   aria-haspopup="menu"
                   aria-expanded={hostMenuOpen}
+                  aria-describedby={`${hostId}-help`}
                   onClick={() => { setHostMenuOpen(prev => !prev) }}
                 >
                   <span className="dsh-bsh-select-label">{selectedHostLabel}</span>
@@ -323,7 +318,7 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
 
       <KnobRow
         aria-busy={saveReadiness.pending !== undefined || status === 'loading' || undefined}
-        icon={<IconAlarmClockOutlineMedium size={16} />}
+        wrap="wide"
         title={t('readinessLabel')}
         titleFor={readinessId}
         indicator={(saveReadiness.pending !== undefined || status === 'loading') && <StateDot state="ongoing" size={12} />}
@@ -340,8 +335,10 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
               id={readinessId}
               className="dsh-bsh-readiness-input"
               inputMode="numeric"
+              placeholder={`${MIN_READINESS_WINDOW_MS}–${MAX_READINESS_WINDOW_MS}`}
               value={readinessDraft}
               disabled={!canEdit || saveReadiness.pending !== undefined}
+              aria-describedby={`${readinessId}-help`}
               onChange={event => {
                 setReadinessDraft(event.target.value)
                 setReadinessError(undefined)
@@ -355,18 +352,20 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
               }}
             />
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               className={KNOBS_RESET_BUTTON_CLASS}
               disabled={!canEdit || settings.readinessWindowMs === DEFAULT_READINESS_WINDOW_MS}
+              aria-label={t('readinessReset')}
+              title={t('readinessReset')}
+              icon={<IconRefreshOutlineRegular size={14} />}
+              onMouseDown={event => { event.preventDefault() }}
               onClick={() => {
                 setReadinessError(undefined)
                 setReadinessDraft(String(DEFAULT_READINESS_WINDOW_MS))
                 void saveReadiness.commit(DEFAULT_READINESS_WINDOW_MS)
               }}
-            >
-              {t('readinessReset')}
-            </Button>
+            />
           </div>
         }
       />
