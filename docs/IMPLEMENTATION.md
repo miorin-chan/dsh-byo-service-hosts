@@ -21,7 +21,8 @@
 | `src/lib/manager.ts` | 按 `(workspaceKey, serviceName)` 串行化的异步互斥锁、只读宿主探测、推荐方案生成、`ask`/`auto` 决策路由、观察窗轮询握手与取消回收 | 组合 `presets.ts`、`driver.ts`、`broker.ts`、`store.ts` |
 | `src/lib/tools.ts` | `service_list`、`service_ensure`、`service_logs`、`service_stop` 与可选 `service_send` 的 `ToolDefinition` 与 `output.render` | 仅以 `import type` 引用 `@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` |
 | `src/host/index.ts` | Cordis Host 入口：注册根会话工具、`agent.ctx.systemPrompt.section` 路由与只读探测指引，以及可选 `connection` / `storageDomain` 挂载 | 仅以 `import type` 引用 DSH Host 类型包 |
-| `src/client/launch-composer.tsx` | 会话底部 `conversation.composer` 单屏预填启动方案卡（原生 `Input`、宿主形态选择与 `StateDot`、`Enter`/`Esc` 快捷键） | 外置 `react` 与 `@deepseek-ai/*` |
+| `src/client/launch-composer.tsx` | 提案草稿、提交状态、共享方案表单与独立卡片 | 外置 `react` 与 `@deepseek-ai/*` |
+| `src/client/proposal-views.tsx` | 会话底部抽屉与中控台浮层管理 | 内联 `@miorin/dsh-interaction-ui` |
 | `src/client/index.tsx` | Client 入口：订阅 `/api/byo-service-hosts/proposals/events`，经 `ctx.uiSession.registerPendingInteraction` 发布待决提案并挂载 `conversation.composer` 与 `plugins.bundle.config` 设置行（内联 `@miorin/dsh-plugin-knobs-ui`） | 外置 `react` 与 `@deepseek-ai/*` |
 
 ## 核心数据结构
@@ -413,20 +414,21 @@ export interface WorkspaceRecord {
   可选挂载详情页设置）。
 - 声明合并公开扩展接口 `SessionPendingInteractionMap`（`@deepseek-ai/dsh-client-ui-session/client`），
   定义 `PendingServiceLaunch` 载体并调用 `ctx.uiSession.registerPendingInteraction<PendingServiceLaunch>(() => 0)`。
-- 通过
-  `ctx.slots.inject('conversation.composer', () => ctx.slots.register({ name: 'conversation.composer', priority: 1, select: ({ pendingInteraction }) => ... }, ServiceLaunchComposer))`
-  在当前会话底部输入区原位渲染单屏卡片：
-  - 全部控件复用 `@deepseek-ai/dsh-client-ui-primitives`（`Input`、`Button`、`StateDot`、
-    `Menu`、`MenuItemButton`、主题 `--dsw-*` token），不引入私有源码复制；卡片本身沿用宿主 composer 卡片的宽度、
-    圆角、背景与阴影 token；
-  - 预填推荐的 `name`、`hostId`（通过原生 `Menu` 下拉展示每个候选宿主的 `label`、三态 `StateDot` 与状态文案，
-    不可用项禁用并以简短说明作为禁用原因）、`command` 与 `cwd`，不展示原始探测输出与形态说明；
+- `conversation.composer` 以优先级 1 选择 `PendingServiceLaunch`。
+  按提案 UUID 保存实例，重复 SSE 快照保留草稿。
+  `sidebarActivityHub` 注册成功后，通过 `renderOverlay` 原地审阅，输入区用 `ComposerNotice` 和文档门户打开同一表单。
+  未注册或停用时恢复独立卡片。两个入口和独立卡片通过 `useSyncExternalStore` 共用草稿与提交状态。
+  - 表单预填推荐的 `name`、`hostId`、`command` 与 `cwd`。
+    共享面板使用系统 `select`，避免菜单落在模态框外部，命令框支持多行。
+    独立卡片沿用 `Menu` 和 `StateDot`。两处均展示宿主三态并禁用不可用项。
     前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
   - 当所选宿主带有 `surfaceLabel`（声明了 `presentation`）时，
     防抖请求 `/api/byo-service-hosts/placement/preview` 并以原生列表展示空间（已有/新建）、
     标签页（已有/新建与名称）和新建窗格；应用不可达时显示提示，切换宿主或修改名称、目录后自动刷新；
-  - 出现时将焦点移入名称字段，使 `Enter` 快捷确认（在焦点未处于非法状态时提交）与 `Esc` 取消无需先点击卡片即可生效；
-    名称或命令被改为非法值时在字段下方就地显示校验提示；收到 Host SSE 撤回或取消事件时立即移除待决载体，恢复原生输入框。
+  - 共享面板收起时保留草稿，独立卡片沿用名称字段聚焦与原快捷键。
+    提交前同步校验快照与宿主可用性，发送期间锁定提案，失败可重试。
+    SSE 撤回时先使旧实例失效，再移除待决载体。
+    迟到的 HTTP 响应无法重新启用已撤回的表单。
 - 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供三行平铺设置：
   `decisionMode`（`SegmentedControl`：`ask` / `auto`）、`preferredHost`（`Menu` + 实时可用性状态文案）、
   `readinessWindowMs`（`Input` + 32×32 重置图标 `Button`）；行首不放图标，说明文字保持单行简短。
