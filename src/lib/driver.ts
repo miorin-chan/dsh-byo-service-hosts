@@ -13,13 +13,16 @@ import type {
   DiscoverJsonFields,
   DiscoverSpec,
   HostProfile,
+  PresentationDiscoverSpec,
   ProbeSpec,
 } from './config.js'
 import type { DiscoveredEntry, HostAvailability } from './protocol.js'
 import {
+  canonicalizePath,
   defaultPm2Home,
   expandArgv,
   expandText,
+  isWithinWorkspace,
   normalizeDiscoveredCwd,
   parseExitSentinel,
   stripExitSentinels,
@@ -83,11 +86,34 @@ async function runStep(
   signal?: AbortSignal,
 ): Promise<CommandExecutionResult> {
   const argv = expandArgv(step.argv, vars)
-  return runner.run({
-    argv,
-    cwd,
-    timeoutMs: step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
+  const attempts = (step.retries ?? 0) + 1
+  let last: CommandExecutionResult = { exitCode: 1, stdout: '', stderr: '' }
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    last = await runner.run({
+      argv,
+      cwd,
+      timeoutMs: step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS,
+      ...(signal === undefined ? {} : { signal }),
+    })
+    if ((last.exitCode === 0 && !last.timedOut) || attempt === attempts - 1 || signal?.aborted) break
+    await delay(step.retryDelayMs ?? 200, signal)
+  }
+  return last
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise(resolve => {
+    const finish = (): void => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      finish()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -197,6 +223,67 @@ function readFirstField(obj: Record<string, unknown>, paths: readonly string[] |
     if (value !== undefined) return value
   }
   return undefined
+}
+
+function selectPresentationContainer(
+  containers: readonly unknown[],
+  spec: PresentationDiscoverSpec,
+  cwd: string,
+): string | undefined {
+  const cwdCanon = canonicalizePath(cwd)
+  let best: { readonly id: string; readonly depth: number } | undefined
+  for (const raw of containers) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const obj = raw as Record<string, unknown>
+    if (spec.machineFields !== undefined && readFirstField(obj, spec.machineFields) !== undefined) continue
+    const id = readFirstField(obj, spec.idFields)
+    const folder = readFirstField(obj, spec.folderFields)
+    if (id === undefined || folder === undefined) continue
+    const folderCanon = canonicalizePath(folder)
+    if (!isWithinWorkspace(cwdCanon, folderCanon)) continue
+    if (best === undefined || folderCanon.length > best.depth) best = { id, depth: folderCanon.length }
+  }
+  return best?.id
+}
+
+interface ResolvedPresentation {
+  readonly container: string
+  readonly leaf: string
+  readonly available: boolean
+}
+
+async function resolvePresentation(
+  runner: SubprocessRunner,
+  profile: HostProfile,
+  vars: TemplateVars,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<ResolvedPresentation | undefined> {
+  const spec = profile.presentation
+  if (spec === undefined) return undefined
+  let available = false
+  let matched: string | undefined
+  try {
+    const result = await runner.run({
+      argv: expandArgv(spec.discover.argv, vars),
+      cwd,
+      timeoutMs: spec.discover.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+      ...(signal === undefined ? {} : { signal }),
+    })
+    if (result.exitCode === 0 && !result.timedOut) {
+      const parsed: unknown = JSON.parse(result.stdout)
+      const containers = getDotPath(parsed, spec.discover.containersPath)
+      if (Array.isArray(containers)) {
+        available = true
+        matched = selectPresentationContainer(containers, spec.discover, vars.cwd ?? cwd)
+      }
+    }
+  } catch {
+    // The host app is closed or unreachable: place the terminal in a fresh container.
+  }
+  const container = matched ?? expandText(spec.newContainerId, vars)
+  const leaf = expandText(spec.leafId, { ...vars, container })
+  return { container, leaf, available }
 }
 
 function collectJsonObjects(root: unknown, fields: DiscoverJsonFields, itemsPath?: string): Record<string, unknown>[] {
@@ -338,7 +425,12 @@ export async function spawnService(
     }
   }
 
-  const spawnResult = await runStep(runner, profile.spawn, vars, cwd, options.signal)
+  const presentation = await resolvePresentation(runner, profile, vars, cwd, options.signal)
+  const spawnVars: TemplateVars = presentation === undefined
+    ? vars
+    : { ...vars, container: presentation.container, leaf: presentation.leaf }
+
+  const spawnResult = await runStep(runner, profile.spawn, spawnVars, cwd, options.signal)
   if (spawnResult.exitCode !== 0 || spawnResult.timedOut) {
     throw new Error(`failed to spawn on ${profile.label}: ${failureDetail(spawnResult)}`)
   }
@@ -363,13 +455,13 @@ export async function spawnService(
       handle = firstLine
     }
   } else {
-    if (vars.id === undefined || vars.id === '') {
+    if (spawnVars.id === undefined || spawnVars.id === '') {
       throw new Error(`host "${profile.id}" requires deterministic slot id when spawn.capture is omitted`)
     }
-    handle = vars.id
+    handle = spawnVars.id
   }
 
-  const fullVars: TemplateVars = { ...vars, handle }
+  const fullVars: TemplateVars = { ...spawnVars, handle }
   for (const step of profile.afterSpawn) {
     const result = await runStep(runner, step, fullVars, cwd, options.signal)
     if ((result.exitCode !== 0 || result.timedOut) && !step.ignoreFailure) {
@@ -380,6 +472,17 @@ export async function spawnService(
         // Ignore secondary rollback failure; report the primary error.
       }
       throw new Error(`afterSpawn step failed on ${profile.label}: ${failureDetail(result)}`)
+    }
+  }
+  if (presentation?.available === true && profile.presentation?.name !== undefined) {
+    const result = await runStep(runner, profile.presentation.name, fullVars, cwd, options.signal)
+    if ((result.exitCode !== 0 || result.timedOut) && !profile.presentation.name.ignoreFailure) {
+      try {
+        await runStep(runner, profile.stop, fullVars, cwd, AbortSignal.timeout(3_000))
+      } catch {
+        // Ignore secondary rollback failure; report the primary error.
+      }
+      throw new Error(`presentation step failed on ${profile.label}: ${failureDetail(result)}`)
     }
   }
 

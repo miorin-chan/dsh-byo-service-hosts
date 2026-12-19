@@ -15,6 +15,8 @@ export interface CommandStep {
   readonly argv: readonly string[]
   readonly ignoreFailure?: boolean
   readonly timeoutMs?: number
+  readonly retries?: number
+  readonly retryDelayMs?: number
 }
 
 export interface HandleCapture {
@@ -53,6 +55,29 @@ export interface DiscoverSpec {
   readonly timeoutMs?: number
 }
 
+export interface PresentationDiscoverSpec {
+  readonly argv: readonly string[]
+  readonly timeoutMs?: number
+  /** Dot path to the array of existing presentation containers (for example `spaces`). */
+  readonly containersPath: string
+  /** Candidate object fields carrying each container's id and folder. */
+  readonly idFields: readonly string[]
+  readonly folderFields: readonly string[]
+  /** When configured, containers whose field is non-empty belong to another machine and are skipped. */
+  readonly machineFields?: readonly string[]
+}
+
+export interface PresentationSpec {
+  /** Read-only discovery of the host app's existing containers. Failure falls back to a new container. */
+  readonly discover: PresentationDiscoverSpec
+  /** Id template for a new container when no discovered container contains the service cwd. */
+  readonly newContainerId: string
+  /** Id template for the tab/pane group the service terminal joins. */
+  readonly leafId: string
+  /** Optional command that names the placed tab/pane after adoption; receiving `{{container}}` / `{{leaf}}`. */
+  readonly name?: CommandStep
+}
+
 export interface HostProfile {
   readonly id: string
   readonly label: string
@@ -67,6 +92,7 @@ export interface HostProfile {
   readonly discover?: DiscoverSpec
   readonly spawn: CommandStep & { readonly capture?: HandleCapture }
   readonly afterSpawn: readonly CommandStep[]
+  readonly presentation?: PresentationSpec
   readonly probe: ProbeSpec
   readonly logs: CommandStep
   readonly stop: CommandStep
@@ -148,15 +174,27 @@ function parseTimeoutMs(value: unknown, path: string): number | undefined {
   return value
 }
 
+function parseBoundedInteger(value: unknown, path: string, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    invalid(path, `must be an integer between ${min} and ${max}`)
+  }
+  return value
+}
+
 function parseCommandStep(value: unknown, path: string): CommandStep {
   const obj = asRecord(value, path)
   const argv = parseArgv(obj.argv, `${path}.argv`)
   const ignoreFailure = optionalBoolean(obj.ignoreFailure, `${path}.ignoreFailure`)
   const timeoutMs = parseTimeoutMs(obj.timeoutMs, `${path}.timeoutMs`)
+  const retries = parseBoundedInteger(obj.retries, `${path}.retries`, 0, 20)
+  const retryDelayMs = parseBoundedInteger(obj.retryDelayMs, `${path}.retryDelayMs`, 10, 5_000)
   return {
     argv,
     ...(ignoreFailure === undefined ? {} : { ignoreFailure }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(retries === undefined ? {} : { retries }),
+    ...(retryDelayMs === undefined ? {} : { retryDelayMs }),
   }
 }
 
@@ -249,6 +287,33 @@ function parseDiscoverSpec(value: unknown, path: string): DiscoverSpec | undefin
   invalid(`${path}.parser.format`, 'must be "tsv" or "json"')
 }
 
+function parsePresentationSpec(value: unknown, path: string): PresentationSpec {
+  const obj = asRecord(value, path)
+  const discoverObj = asRecord(obj.discover, `${path}.discover`)
+  const argv = parseArgv(discoverObj.argv, `${path}.discover.argv`)
+  const timeoutMs = parseTimeoutMs(discoverObj.timeoutMs, `${path}.discover.timeoutMs`)
+  const containersPath = requireNonEmptyString(discoverObj.containersPath, `${path}.discover.containersPath`)
+  const idFields = parseStringArray(discoverObj.idFields, `${path}.discover.idFields`)
+  const folderFields = parseStringArray(discoverObj.folderFields, `${path}.discover.folderFields`)
+  const machineFields = discoverObj.machineFields === undefined
+    ? undefined
+    : parseStringArray(discoverObj.machineFields, `${path}.discover.machineFields`)
+  const name = obj.name === undefined ? undefined : parseCommandStep(obj.name, `${path}.name`)
+  return {
+    discover: {
+      argv,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      containersPath,
+      idFields,
+      folderFields,
+      ...(machineFields === undefined ? {} : { machineFields }),
+    },
+    newContainerId: requireNonEmptyString(obj.newContainerId, `${path}.newContainerId`),
+    leafId: requireNonEmptyString(obj.leafId, `${path}.leafId`),
+    ...(name === undefined ? {} : { name }),
+  }
+}
+
 function parseLaunchMode(value: unknown, path: string): LaunchMode {
   if (value !== 'exec' && value !== 'shell') invalid(path, 'must be "exec" or "shell"')
   return value
@@ -282,6 +347,11 @@ function mergePresetHost(base: HostProfile, raw: Record<string, unknown>, path: 
   const discover = raw.discover === undefined
     ? base.discover
     : parseDiscoverSpec(raw.discover, `${path}.discover`)
+  const presentation = raw.presentation === undefined
+    ? base.presentation
+    : raw.presentation === null
+      ? undefined
+      : parsePresentationSpec(raw.presentation, `${path}.presentation`)
 
   return {
     id: base.id,
@@ -299,6 +369,7 @@ function mergePresetHost(base: HostProfile, raw: Record<string, unknown>, path: 
     ...(discover === undefined ? {} : { discover }),
     spawn,
     afterSpawn,
+    ...(presentation === undefined ? {} : { presentation }),
     probe: raw.probe === undefined ? base.probe : parseProbeSpec(raw.probe, `${path}.probe`),
     logs: raw.logs === undefined ? base.logs : parseCommandStep(raw.logs, `${path}.logs`),
     stop: raw.stop === undefined ? base.stop : parseCommandStep(raw.stop, `${path}.stop`),
@@ -327,6 +398,11 @@ function parseCustomHost(id: string, raw: Record<string, unknown>, path: string)
     : parseProbeSpec(raw.availabilityProbe, `${path}.availabilityProbe`)
   const activityProbe = parseActivityProbe(raw.activityProbe, `${path}.activityProbe`)
   const discover = parseDiscoverSpec(raw.discover, `${path}.discover`)
+  const presentation = raw.presentation === undefined
+    ? undefined
+    : raw.presentation === null
+      ? undefined
+      : parsePresentationSpec(raw.presentation, `${path}.presentation`)
   const send = raw.send === undefined || raw.send === null ? undefined : parseCommandStep(raw.send, `${path}.send`)
   const label = optionalNonEmptyString(raw.label, `${path}.label`) ?? id
   const formSummary = optionalNonEmptyString(raw.formSummary, `${path}.formSummary`)
@@ -346,6 +422,7 @@ function parseCustomHost(id: string, raw: Record<string, unknown>, path: string)
     ...(discover === undefined ? {} : { discover }),
     spawn,
     afterSpawn,
+    ...(presentation === undefined ? {} : { presentation }),
     probe: parseProbeSpec(raw.probe, `${path}.probe`),
     logs: parseCommandStep(raw.logs, `${path}.logs`),
     stop: parseCommandStep(raw.stop, `${path}.stop`),

@@ -13,6 +13,12 @@ describe('normalizeConfig', () => {
     assert.deepEqual(cfg.hosts.map(h => h.id), ['herdr-core', 'wezterm', 'tmux', 'pm2'])
     assert.equal(cfg.hosts.find(h => h.id === 'herdr-core')?.cli, 'hc')
     assert.equal(cfg.hosts.find(h => h.id === 'herdr-core')?.launchMode, 'exec')
+    const herdr = cfg.hosts.find(h => h.id === 'herdr-core')
+    assert.deepEqual(herdr?.presentation?.discover.argv, ['herdr-app', 'ls'])
+    assert.equal(herdr?.presentation?.discover.containersPath, 'spaces')
+    assert.equal(herdr?.presentation?.newContainerId, 'dsh-{{workspaceKey}}')
+    assert.equal(herdr?.presentation?.leafId, '{{id}}')
+    assert.equal(herdr?.presentation?.name?.retries, 12)
     assert.equal(cfg.hosts.find(h => h.id === 'pm2')?.send, undefined)
     assert.equal(cfg.hosts.find(h => h.id === 'tmux')?.cleanupBeforeSpawn, true)
   })
@@ -57,6 +63,43 @@ describe('normalizeConfig', () => {
     assert.equal(custom.cli, 'pueue')
     assert.equal(custom.exitSentinel, false)
     assert.equal(custom.discover?.parser.format, 'json')
+  })
+
+  test('allows overriding or disabling presentation and rejects malformed presentation specs', () => {
+    const disabled = normalizeConfig({ hosts: [{ id: 'herdr-core', presentation: null }] }, BUILTIN_PRESETS)
+    assert.equal(disabled.hosts.find(h => h.id === 'herdr-core')?.presentation, undefined)
+
+    assert.throws(
+      () => normalizeConfig({
+        hosts: [{
+          id: 'bad-presentation',
+          cli: 'x',
+          presentation: {
+            discover: { argv: ['x', 'ls'], containersPath: 'spaces', idFields: ['id'], folderFields: [] },
+            newContainerId: 'x-{{workspaceKey}}',
+            leafId: '{{id}}',
+          },
+          spawn: { argv: ['x', 'start'] },
+          probe: { argv: ['x', 'probe'] },
+          logs: { argv: ['x', 'logs'] },
+          stop: { argv: ['x', 'stop'] },
+        }],
+      }, BUILTIN_PRESETS),
+      /folderFields/,
+    )
+    assert.throws(
+      () => normalizeConfig({
+        hosts: [{
+          id: 'bad-retries',
+          cli: 'x',
+          spawn: { argv: ['x', 'start'], retries: 21 },
+          probe: { argv: ['x', 'probe'] },
+          logs: { argv: ['x', 'logs'] },
+          stop: { argv: ['x', 'stop'] },
+        }],
+      }, BUILTIN_PRESETS),
+      /retries/,
+    )
   })
 
   test('rejects invalid decisionMode, readinessWindowMs, preferredHost, duplicate ids, bad regexes, and malformed discover specs', () => {

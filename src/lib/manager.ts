@@ -645,6 +645,7 @@ export class ServiceManager {
         command: finalCommand,
         wrappedCommand,
         pm2Home: this.pm2Home,
+        workspaceKey: wsKey.slice(0, 12),
       }
 
       const { handle } = await spawnService(this.runner, targetProfile, baseVars, finalCwd, {

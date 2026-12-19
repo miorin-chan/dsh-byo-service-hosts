@@ -77,6 +77,7 @@ test('live isolated hc E2E: ready -> active, discovery, ensure/logs/send/crash/s
     XDG_CONFIG_HOME: join(hcHome, 'config'),
     XDG_STATE_HOME: join(hcHome, 'state'),
     XDG_RUNTIME_DIR: join(hcHome, 'run'),
+    HERDR_APP_HOME: join(hcHome, 'herdr-app'),
   }
   const socketPath = join(hcHome, 'run', 'herdr-core', `${session}.sock`)
   const runner = hcRunner(env)
@@ -179,6 +180,11 @@ test('live isolated hc E2E: ready -> active, discovery, ensure/logs/send/crash/s
       assert.equal(started.host, 'herdr-core')
       assert.match(started.locationHint, /hc attach /)
       created.push(started.handle)
+      const labelsResult = await direct(['hc', 'get', started.handle, '--json'])
+      assert.equal(labelsResult.exitCode, 0)
+      const labels = (JSON.parse(labelsResult.stdout) as { labels?: Record<string, string> }).labels ?? {}
+      assert.match(labels['herdr.space'] ?? '', /^dsh-/)
+      assert.ok((labels['herdr.tab'] ?? '').startsWith('dsh-'))
     }
     const again = await manager.ensureService(canonWs, 'live-s1', {
       name: 'echo-svc',

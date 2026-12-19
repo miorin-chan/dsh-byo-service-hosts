@@ -111,3 +111,25 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
 - **隔离 `hc` 实机测试**：新增 `test/herdr-core-live.test.mts`，
   在独立 `HC_SESSION` 与 `/tmp` 短路径下验证 `ready → active` 探测、工作区发现、启动/幂等/日志/输入/停止与秒崩日志；
   沙箱禁止宿主 fork 时自动跳过，在允许启动外部进程的环境可直接运行。
+
+## 6. `herdr-core` 服务终端呈现在 `herdr-app`（2026-12-19，DSH 0.3.0-rc.4）
+
+本轮为 `HostProfile` 增加可选的 `presentation` 声明式能力，并让内置 `herdr-core` 预设接入：
+启动前只读执行 `herdr-app ls` 发现本地空间，按服务 `cwd` 落在空间 `folder` 内选择最深匹配；
+没有匹配时用 `dsh-{{workspaceKey}}` 新建空间。
+启动命令携带 `--keep` 与 `herdr.space` / `herdr.tab` 标签，
+随后在发现可用时重试执行 `herdr-app do tab.rename` 将标签页命名为服务标题；
+`herdr-app` 不可用时跳过命名并仍正常启动服务。
+
+- **静态与单测**：`npm run check` 通过；30 项单元测试中 28 项通过，2 项隔离实机测试因沙箱限制跳过，
+  0 失败；`tsc` 0 错误；`build.mjs --check` 与 `sync-types.mjs --check` 通过。
+  新增覆盖包括：配置校验/禁用 `presentation`、占位符展开、按最深本地空间匹配并跳过远端空间、重试命名、
+  无匹配时使用新容器、命名重试耗尽不影响启动，以及隔离 `hc` 启动终端携带新容器标签。
+- **真实 `herdr-app` 端到端验证**（当前 `default` 会话，临时工作区与服务，结束后清理）：
+  1. 在工作区空间 `spf998e0d407e0d2314932f684545bacb9`（名称 `isentab`）中启动服务，
+     新标签页 `dsh-default-workspace-eb0a72-app-verify-1` 自动出现并命名为 `default-workspace:app-verify-1`，
+     终端句柄 `t4f`；启动前后 `herdr-app status` 的聚焦空间、标签页与窗格保持一致。
+  2. 在无匹配空间的临时工作区启动服务，新建空间 `dsh-b5e498ceb038`（名称 `dsh-app-new-PopGfa`），
+     标签页 `dsh-dsh-app-new-popgfa-ede7b0-app-verify-2` 命名为 `dsh-app-new-PopGfa:app-verify-2`，终端句柄 `t4g`。
+  3. 通过 `service_stop` 停止后，使用 `herdr-app do tab.close` / `space.close` 与 `hc kill` / `hc rm` 清理；
+     确认 `herdr-app ls` 恢复为原有 3 个空间，且不再存在 `t4f` / `t4g`。

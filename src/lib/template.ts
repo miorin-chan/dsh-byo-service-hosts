@@ -20,6 +20,9 @@ export interface TemplateVars {
   readonly lines?: number | string
   readonly input?: string
   readonly pm2Home?: string
+  readonly workspaceKey?: string
+  readonly container?: string
+  readonly leaf?: string
 }
 
 const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g
@@ -130,6 +133,9 @@ export function expandText(template: string, vars: TemplateVars): string {
     lines: vars.lines === undefined ? undefined : String(vars.lines),
     input: vars.input,
     pm2Home: vars.pm2Home ?? defaultPm2Home(),
+    workspaceKey: vars.workspaceKey,
+    container: vars.container,
+    leaf: vars.leaf,
   }
   return template.replace(PLACEHOLDER_PATTERN, (raw, key: string) => {
     const value = lookup[key]

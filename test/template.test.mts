@@ -38,6 +38,13 @@ describe('template & path helpers', () => {
     assert.equal(argv[7], 'echo "a; rm -rf /" && sleep 10')
     assert.equal(expandText('tmux · {{handle}}', { handle: 'dsh-1-api' }), 'tmux · dsh-1-api')
     assert.equal(expandText('{{unknownVar}}', {}), '{{unknownVar}}')
+    assert.deepEqual(
+      expandArgv(
+        ['hc', 'run', '--label', 'herdr.space={{container}}', '--label', 'herdr.tab={{leaf}}', '{{workspaceKey}}'],
+        { container: 'sp-1', leaf: 'dsh-web', workspaceKey: 'abc123def456' },
+      ),
+      ['hc', 'run', '--label', 'herdr.space=sp-1', '--label', 'herdr.tab=dsh-web', 'abc123def456'],
+    )
   })
 
   test('resolveWorkspaceSubpath allows workspace root and nested dirs but rejects traversal and symlink escapes', () => {

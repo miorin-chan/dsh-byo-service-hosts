@@ -14,7 +14,7 @@
 | `src/lib/config.ts` | 解析与校验插件配置（`decisionMode`、`preferredHost`、`readinessWindowMs`、`hosts` 覆写与自定义 Profile） | 纯 TypeScript，零宿主依赖 |
 | `src/lib/presets.ts` | 内置 `herdr-core`、`tmux`、`wezterm`、`pm2` 四套 `HostProfile` 预设与用户配置合并 | 仅依赖 `config.ts` |
 | `src/lib/template.ts` | `argv` 占位符展开、安全 `{{id}}` 清洗（屏蔽 `.` / `:` 等 `tmux` 目标分隔符）、POSIX 单引号转义与跨 shell 退出哨兵封装 | 纯 TypeScript，零 I/O |
-| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行双层主动可用性探测（`availabilityProbe` + `activityProbe`）、`spawn`（含 `handleCapture` 与 `afterSpawn`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
+| `src/lib/driver.ts` | 基于注入的 `SubprocessRunner` 执行双层主动可用性探测（`availabilityProbe` + `activityProbe`）、呈现容器发现与 `spawn`（含 `handleCapture`、`afterSpawn` 与可选 `presentation`）、`probe`（退出码 + `stdoutRegex` + `shell` 哨兵检查）、`logs`、`stop`、`send` | 仅依赖 `template.ts` 与抽象子进程回调 |
 | `src/lib/protocol.ts` | Host 与 Client 共享的提案与宿主状态通信协议类型（`LaunchProposal`、`HostCandidate`、`HostAvailability`、`LaunchDecision`、SSE 快照与 POST 负载） | 纯 TypeScript，零 DOM / Node 依赖 |
 | `src/lib/broker.ts` | Host 侧 `LaunchProposalBroker`：管理会话级待决提案、在线客户端计数、中止联动，以及 `/api/byo-service-hosts/proposals/{events,decide}` 与 `/api/byo-service-hosts/hosts/status` 路由处理器 | 仅以 `import type` 引用 `@deepseek-ai/dsh-client-connection` |
 | `src/lib/store.ts` | 基于 `ctx.storageDomain` 的工作区软租约与最近偏好历史写穿缓存（域未就绪时回落内存并记单次告警） | 仅以 `import type` 引用 `@deepseek-ai/dsh-storage-domain` |
@@ -39,6 +39,10 @@ export interface CommandStep {
   readonly ignoreFailure?: boolean
   /** 单步执行超时（毫秒），默认 10_000。 */
   readonly timeoutMs?: number
+  /** 失败后的重试次数（0–20），默认 0。 */
+  readonly retries?: number
+  /** 重试间隔（毫秒，10–5000），默认 200。 */
+  readonly retryDelayMs?: number
 }
 
 /** 从 `spawn` 标准输出提取宿主分配句柄的规则；省略时以确定性 `{{id}}` 为句柄。 */
@@ -62,6 +66,30 @@ export type HostAvailability = 'active' | 'ready' | 'unavailable'
 export type ActivityProbeSpec =
   | { readonly kind: 'command'; readonly probe: ProbeSpec }
   | { readonly kind: 'socket'; readonly path: string }
+
+/** 宿主应用展示容器（如 `herdr-app` 的 space）的只读发现规则。 */
+export interface PresentationDiscoverSpec {
+  readonly argv: readonly string[]
+  readonly timeoutMs?: number
+  /** 容器数组的点路径，如 `spaces`。 */
+  readonly containersPath: string
+  /** 候选字段：容器 id 与工作目录。 */
+  readonly idFields: readonly string[]
+  readonly folderFields: readonly string[]
+  /** 可选机器字段；非空表示远端容器，不参与本地匹配。 */
+  readonly machineFields?: readonly string[]
+}
+
+/** 可选的服务终端呈现规则：先发现已有容器，再挂入匹配项或新建。 */
+export interface PresentationSpec {
+  readonly discover: PresentationDiscoverSpec
+  /** 未匹配到包含 `cwd` 的容器时使用的新容器 id 模板。 */
+  readonly newContainerId: string
+  /** 服务终端加入的标签页/窗格组 id 模板。 */
+  readonly leafId: string
+  /** 可选命名步骤，接收 `{{container}}`、`{{leaf}}`。 */
+  readonly name?: CommandStep
+}
 
 /** 一个外部服务宿主的声明式驱动定义。 */
 export interface HostProfile {
@@ -91,6 +119,7 @@ export interface HostProfile {
   readonly discover?: DiscoverSpec
   readonly spawn: CommandStep & { readonly capture?: HandleCapture }
   readonly afterSpawn: readonly CommandStep[]
+  readonly presentation?: PresentationSpec
   readonly probe: ProbeSpec
   readonly logs: CommandStep
   readonly stop: CommandStep
@@ -221,6 +250,9 @@ export interface WorkspaceRecord {
 | `{{handle}}` | 宿主分配句柄或确定性 `{{id}}`。 |
 | `{{lines}}` | 请求读取的尾部日志行数（整型字符串，`1`–`500`）。 |
 | `{{input}}` | `service_send` 发送的交互文本。 |
+| `{{workspaceKey}}` | 工作区规范化路径 SHA-256 哈希的前 12 位十六进制，用于稳定、隔离地生成新展示容器 ID。 |
+| `{{container}}` | 展示容器 ID：优先取按 `cwd` 匹配到的最深本地容器，否则为 `newContainerId` 展开值。 |
+| `{{leaf}}` | 展示标签页/窗格组 ID：`leafId` 展开值。 |
 
 ### `shell` 模式的跨 Shell 退出哨兵
 
@@ -257,8 +289,16 @@ export interface WorkspaceRecord {
 - `discover`:
   `{ argv: ['hc', 'ls', '--json'], parser: { format: 'json', itemsPath: 'terminals', fields: { handle: ['address'], label: ['name', 'where'], container: ['where'], cwd: ['cwd'], command: ['agent'], status: ['state'] } } }`
 - `spawn`:
-  `{ argv: ['hc', 'run', '--bg', '--json', '--cwd', '{{cwd}}', '--no-parent', '--no-notify', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '"address"\\s*:\\s*"([^"]+)"', group: 1 } }`
+  `{ argv: ['hc', 'run', '--bg', '--json', '--keep', '--cwd', '{{cwd}}', '--no-parent', '--no-notify', '--label', 'herdr.space={{container}}', '--label', 'herdr.tab={{leaf}}', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '"address"\\s*:\\s*"([^"]+)"', group: 1 } }`
 - `afterSpawn`: `[]`
+- `presentation`:
+  - `discover`:
+    `{ argv: ['herdr-app', 'ls'], containersPath: 'spaces', idFields: ['id'], folderFields: ['folder'], machineFields: ['machine'] }`
+    （只读发现本地空间，按 `cwd` 落在空间 `folder` 内的规则选择最深匹配，不切换当前聚焦空间/标签页）；
+  - `newContainerId`: `'dsh-{{workspaceKey}}'`；`leafId`: `'{{id}}'`；
+  - `name`:
+    `{ argv: ['herdr-app', 'do', 'tab.rename', '--id', '{{leaf}}', '--name', '{{title}}'], retries: 12, retryDelayMs: 150, ignoreFailure: true }`
+    （等待 `herdr-app` 采纳标签后命名；发现失败时跳过且不影响服务启动）。
 - `probe`: `{ argv: ['hc', 'get', '{{handle}}', '--json'], stdoutRegex: '"state"\\s*:\\s*"live"' }`
 - `logs`: `{ argv: ['hc', 'read', '{{handle}}', '--lines', '{{lines}}'] }`（管道输出为纯文本）
 - `stop`: `{ argv: ['hc', 'kill', '{{handle}}', '--json'] }`（已结束终端保留在 `hc` 历史中，可按需 `hc rm`）
@@ -400,6 +440,8 @@ export interface WorkspaceRecord {
 4. **启动握手、取消回收与卸载不误杀**：
    - `spawn` + `afterSpawn` 后每 `400 ms` 轮询 `probe`（及 `readyPattern` / `shell` 哨兵所需的 `logs`），
      直至命中 `readyPattern`、进程退出或观察窗满；
+   - 声明了 `presentation` 的宿主会在 `spawn` 前只读发现已有容器，按 `cwd` 选择最深匹配或使用 `newContainerId`，
+     展开 `{{container}}` / `{{leaf}}` 后启动；发现可用时再执行带重试的 `name` 步骤。
    - 若 `exec.signal` 在启动观察窗期间取消，立即以独立短超时对刚创建的 `handle` 执行尽力 `stop` 并清理租约；
    - 成功进入常驻后写入 `leases[finalName]` 与 `preferences[finalName]`，并在工具结果中明确返回最终 `name`、
      `host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`；

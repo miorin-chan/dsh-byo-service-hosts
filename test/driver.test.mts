@@ -210,6 +210,9 @@ describe('driver availability probing, discovery, and lifecycle', () => {
   test('spawnService captures the hc terminal address and rolls back tmux slots when afterSpawn fails', async () => {
     const { runner: hcRunner, calls: hcCalls } = mockRunner({
       onRun(argv) {
+        if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+          return { exitCode: 1, stdout: '', stderr: 'herdr-app window is not running' }
+        }
         if (argv[0] === 'hc' && argv[1] === 'run') {
           return { exitCode: 0, stdout: '{"address":"t3v","agent":"sh","state":"live"}\n', stderr: '' }
         }
@@ -224,18 +227,25 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       shell: '/bin/zsh',
       command: 'pnpm dev',
       wrappedCommand: 'pnpm dev',
+      workspaceKey: 'abc123def456',
     }, '/tmp')
     assert.deepEqual(hcSpawn, { handle: 't3v' })
-    assert.equal(hcCalls.length, 1)
-    assert.deepEqual(hcCalls[0], [
+    assert.equal(hcCalls.length, 2)
+    assert.deepEqual(hcCalls[0], ['herdr-app', 'ls'])
+    assert.deepEqual(hcCalls[1], [
       'hc',
       'run',
       '--bg',
       '--json',
+      '--keep',
       '--cwd',
       '/tmp',
       '--no-parent',
       '--no-notify',
+      '--label',
+      'herdr.space=dsh-abc123def456',
+      '--label',
+      'herdr.tab=dsh-x-web',
       '--',
       '/bin/zsh',
       '-lc',
@@ -264,6 +274,129 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       /afterSpawn step failed on tmux/,
     )
     assert.deepEqual(calls[3], ['tmux', 'kill-session', '-t', 'dsh-x-web'])
+  })
+
+  test('spawnService discovers herdr-app spaces, chooses the deepest local folder, and retries tab naming', async () => {
+    const name = HERDR_CORE_PRESET.presentation!.name!
+    const fastProfile = {
+      ...HERDR_CORE_PRESET,
+      presentation: {
+        ...HERDR_CORE_PRESET.presentation!,
+        name: { ...name, retries: 2, retryDelayMs: 10 },
+      },
+    }
+    let renames = 0
+    const { runner, calls } = mockRunner({
+      onRun(argv) {
+        if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              spaces: [
+                { id: 'sp-root', folder: '/tmp/dsh-pres-ws', machine: null },
+                { id: 'sp-nested', folder: '/tmp/dsh-pres-ws/apps/web', machine: null },
+                { id: 'sp-remote', folder: '/tmp/dsh-pres-ws/apps/web', machine: 'vps' },
+              ],
+            }),
+            stderr: '',
+          }
+        }
+        if (argv[0] === 'hc' && argv[1] === 'run') {
+          return { exitCode: 0, stdout: '{"address":"t55","state":"live"}\n', stderr: '' }
+        }
+        if (argv[0] === 'herdr-app' && argv[1] === 'do') {
+          renames += 1
+          return renames === 1
+            ? { exitCode: 1, stdout: '', stderr: 'no tab "dsh-x-web"' }
+            : { exitCode: 0, stdout: '{"ok":true}\n', stderr: '' }
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
+      },
+    })
+    const result = await spawnService(runner, fastProfile, {
+      id: 'dsh-x-web',
+      name: 'web',
+      title: 'repo:web',
+      cwd: '/tmp/dsh-pres-ws/apps/web',
+      shell: '/bin/zsh',
+      command: 'pnpm dev',
+      workspaceKey: 'abc123def456',
+    }, '/tmp/dsh-pres-ws/apps/web')
+    assert.deepEqual(result, { handle: 't55' })
+    assert.deepEqual(calls[0], ['herdr-app', 'ls'])
+    assert.deepEqual(calls[1], [
+      'hc',
+      'run',
+      '--bg',
+      '--json',
+      '--keep',
+      '--cwd',
+      '/tmp/dsh-pres-ws/apps/web',
+      '--no-parent',
+      '--no-notify',
+      '--label',
+      'herdr.space=sp-nested',
+      '--label',
+      'herdr.tab=dsh-x-web',
+      '--',
+      '/bin/zsh',
+      '-lc',
+      'pnpm dev',
+    ])
+    assert.equal(calls.length, 4)
+    assert.deepEqual(calls[2], ['herdr-app', 'do', 'tab.rename', '--id', 'dsh-x-web', '--name', 'repo:web'])
+    assert.deepEqual(calls[3], calls[2])
+    assert.equal(renames, 2)
+  })
+
+  test('spawnService uses a fresh container when no space matches and tolerates exhausted rename retries', async () => {
+    const name = HERDR_CORE_PRESET.presentation!.name!
+    const fastProfile = {
+      ...HERDR_CORE_PRESET,
+      presentation: {
+        ...HERDR_CORE_PRESET.presentation!,
+        name: { ...name, retries: 1, retryDelayMs: 10 },
+      },
+    }
+    let renames = 0
+    const { runner, calls } = mockRunner({
+      onRun(argv) {
+        if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ spaces: [{ id: 'other', folder: '/somewhere/else', machine: null }] }),
+            stderr: '',
+          }
+        }
+        if (argv[0] === 'hc' && argv[1] === 'run') {
+          return { exitCode: 0, stdout: '{"address":"t56","state":"live"}\n', stderr: '' }
+        }
+        if (argv[0] === 'herdr-app' && argv[1] === 'do') {
+          renames += 1
+          return { exitCode: 1, stdout: '', stderr: 'no tab' }
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
+      },
+    })
+    const result = await spawnService(runner, fastProfile, {
+      id: 'dsh-x-api',
+      name: 'api',
+      title: 'repo:api',
+      cwd: '/tmp/dsh-pres-other',
+      shell: '/bin/zsh',
+      command: 'node server.js',
+      workspaceKey: 'abc123def456',
+    }, '/tmp/dsh-pres-other')
+    assert.deepEqual(result, { handle: 't56' })
+    assert.deepEqual(calls[0], ['herdr-app', 'ls'])
+    assert.deepEqual(calls[1].slice(10, 15), [
+      'herdr.space=dsh-abc123def456',
+      '--label',
+      'herdr.tab=dsh-x-api',
+      '--',
+      '/bin/zsh',
+    ])
+    assert.equal(renames, 2)
   })
 
   test('probeService distinguishes live and finished hc terminals, keeps shell sentinel support, and sends input via hc', async () => {
