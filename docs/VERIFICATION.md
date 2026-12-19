@@ -133,3 +133,25 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
      标签页 `dsh-dsh-app-new-popgfa-ede7b0-app-verify-2` 命名为 `dsh-app-new-PopGfa:app-verify-2`，终端句柄 `t4g`。
   3. 通过 `service_stop` 停止后，使用 `herdr-app do tab.close` / `space.close` 与 `hc kill` / `hc rm` 清理；
      确认 `herdr-app ls` 恢复为原有 3 个空间，且不再存在 `t4f` / `t4g`。
+
+## 7. 启动方案卡显示打开位置预览（2026-12-19，DSH 0.3.0-rc.4）
+
+本轮新增 `/api/byo-service-hosts/placement/preview` 路由与启动卡预览区：
+当候选宿主声明了 `surfaceLabel` 时，客户端按当前宿主、名称与目录防抖请求预览，
+展示空间（已有/新建）、标签页（已有/新建及名称）与新建窗格；应用不可达时显示提示。
+预览与真实启动共用 `resolvePresentationPreview()`，避免显示结果与实际落点分叉。
+
+- **静态与单测**：`npm run check` 通过；32 项测试中 30 项通过、2 项因沙箱限制跳过、
+  0 失败；`tsc` 0 错误；构建产物与类型钉住均通过。
+  新增覆盖包括：
+  1. `config.test.mts`：`herdr-core` 预设的 `surfaceLabel` / `nameFields` / `tabsPath` / `leafName` 配置；
+  2. `driver.test.mts`：预览区分已有空间与已有标签页、已有空间与新标签页、无匹配空间与新空间，
+     以及应用不可达时的 `appAvailable: false`；
+  3. `client.test.mts`：启动卡渲染 `herdr-app` 打开位置并随名称、目录修改刷新请求与新建/不可达提示；
+  4. `host.test.mts`：预览路由注册与非法请求体 400 校验。
+- **真实后端预览核对**（当前 `default` 会话与打开的 `herdr-app`）：
+  1. 对工作区根目录预览 `trial-service`：返回 `surfaceLabel: "herdr-app"`、`appAvailable: true`、
+     已有空间 `isentab`（`spf998e0d407e0d2314932f684545bacb9`）、新标签页 `default-workspace:trial-service` 与新窗格；
+  2. 对临时工作区预览 `preview-service`：返回新空间 `dsh-d25bf9298f93`（名称取目录 basename）、
+     新标签页 `dsh-preview-new-JPISPw:preview-service` 与新窗格；
+  3. 对未声明 `presentation` 的 `tmux` 宿主预览返回 `undefined`，启动卡不显示该区域。

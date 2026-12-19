@@ -24,7 +24,10 @@ import {
   type HostAvailability,
   type LaunchDecision,
   type LaunchProposal,
+  type PlacementPreview,
+  type PlacementPreviewRequest,
 } from '../lib/protocol.js'
+import { fetchPlacementPreview } from './api.js'
 import type { LabelKey, NS } from './locales.js'
 
 /** Session-scoped pending interaction representing one awaiting Launch Proposal. */
@@ -161,6 +164,58 @@ export const LAUNCH_COMPOSER_STYLES = `
   color: var(--dsw-alias-state-error-primary);
 }
 
+.dsh-bsh-placement {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-m, 10px);
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l2);
+}
+
+.dsh-bsh-placement-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-bsh-placement-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.dsh-bsh-placement-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dsh-bsh-placement-term {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-bsh-placement-value {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.dsh-bsh-placement-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .dsh-bsh-actions {
   display: flex;
   align-items: center;
@@ -212,9 +267,17 @@ function confirmKeyForIntent(intent: LaunchProposal['intent']): LabelKey {
 
 export type ServiceLaunchComposerProps = {
   readonly matched: PendingServiceLaunch
+  readonly requestPlacementPreview?: (
+    request: PlacementPreviewRequest,
+    signal?: AbortSignal,
+  ) => Promise<PlacementPreview | undefined>
 } & PropsLocale<typeof NS>
 
-export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps) {
+export function ServiceLaunchComposer({
+  matched,
+  t,
+  requestPlacementPreview = fetchPlacementPreview,
+}: ServiceLaunchComposerProps) {
   const { proposal } = matched
   const [name, setName] = useState(proposal.recommendedName)
   const [selectedHostId, setSelectedHostId] = useState(() => initialHostId(proposal))
@@ -223,6 +286,7 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
+  const [placement, setPlacement] = useState<PlacementPreview | undefined>(undefined)
 
   const nameId = useId()
   const hostFieldId = useId()
@@ -248,6 +312,8 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
   const trimmedName = name.trim()
   const trimmedCommand = command.trim()
   const trimmedCwd = cwd.trim() || '.'
+  const selectedHostIdValue = selectedHost?.id
+  const previewEnabled = selectedHost !== undefined && selectedHost.surfaceLabel !== undefined
 
   const nameValid = isValidServiceName(trimmedName)
   const commandValid = trimmedCommand.length > 0
@@ -257,6 +323,41 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
   const showCommandError = !commandValid && command !== proposal.recommendedCommand
   const nameErrorId = `${nameId}-error`
   const commandErrorId = `${commandId}-error`
+
+  useEffect(() => {
+    if (!previewEnabled || !nameValid || selectedHostIdValue === undefined) {
+      setPlacement(undefined)
+      return
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      void requestPlacementPreview({
+        proposalId: proposal.proposalId,
+        hostId: selectedHostIdValue,
+        name: trimmedName,
+        cwd: trimmedCwd,
+      }, controller.signal)
+        .then(result => {
+          if (!controller.signal.aborted) setPlacement(result)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setPlacement(undefined)
+        })
+    }, 120)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [
+    matched.key,
+    proposal.proposalId,
+    previewEnabled,
+    selectedHostIdValue,
+    trimmedName,
+    trimmedCwd,
+    nameValid,
+    requestPlacementPreview,
+  ])
 
   const selectedHostLabel = selectedHost !== undefined
     ? `${selectedHost.label} · ${t(availabilityLabelKey(selectedHost.availability))}`
@@ -445,6 +546,41 @@ export function ServiceLaunchComposer({ matched, t }: ServiceLaunchComposerProps
               )}
             </div>
           </div>
+
+          {placement !== undefined && (
+            <div className="dsh-bsh-placement" data-dsh-byo-service-placement="">
+              <div className="dsh-bsh-placement-title">
+                {t('placementTitle', { surface: placement.surfaceLabel })}
+              </div>
+              <dl className="dsh-bsh-placement-list">
+                <div className="dsh-bsh-placement-item">
+                  <dt className="dsh-bsh-placement-term">{t('placementSpace')}</dt>
+                  <dd className="dsh-bsh-placement-value">
+                    {placement.space.mode === 'existing'
+                      ? t('placementExistingSpace', { name: placement.space.name ?? placement.space.id })
+                      : t('placementNewSpace', { name: placement.space.name ?? placement.space.id })}
+                  </dd>
+                </div>
+                <div className="dsh-bsh-placement-item">
+                  <dt className="dsh-bsh-placement-term">{t('placementTab')}</dt>
+                  <dd className="dsh-bsh-placement-value">
+                    {placement.tab.mode === 'existing'
+                      ? t('placementExistingTab', { name: placement.tab.name ?? placement.tab.id })
+                      : t('placementNewTab', { name: placement.tab.name ?? placement.tab.id })}
+                  </dd>
+                </div>
+                <div className="dsh-bsh-placement-item">
+                  <dt className="dsh-bsh-placement-term">{t('placementPane')}</dt>
+                  <dd className="dsh-bsh-placement-value">{t('placementNewPane')}</dd>
+                </div>
+              </dl>
+              {!placement.appAvailable && (
+                <p className="dsh-bsh-placement-note">
+                  {t('placementAppUnavailable', { surface: placement.surfaceLabel })}
+                </p>
+              )}
+            </div>
+          )}
 
           {error !== undefined && (
             <p className="dsh-bsh-error" role="alert">{error}</p>

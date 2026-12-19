@@ -13,6 +13,7 @@ export const PROPOSALS_EVENTS_PATH = '/api/byo-service-hosts/proposals/events' a
 export const PROPOSALS_DECIDE_PATH = '/api/byo-service-hosts/proposals/decide' as const
 export const HOSTS_STATUS_PATH = '/api/byo-service-hosts/hosts/status' as const
 export const SETTINGS_PATH = '/api/byo-service-hosts/settings' as const
+export const PLACEMENT_PREVIEW_PATH = '/api/byo-service-hosts/placement/preview' as const
 
 export const SERVICE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
 export const HOST_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
@@ -37,6 +38,8 @@ export interface HostCandidate {
   readonly available: boolean
   readonly unavailableReason?: string
   readonly recommended: boolean
+  /** Set when the host can present its terminal in an app surface (for example herdr-app). */
+  readonly surfaceLabel?: string
 }
 
 export interface DiscoveredEntry {
@@ -95,6 +98,33 @@ export interface HostStatusItem {
   readonly availability: HostAvailability
   readonly available: boolean
   readonly unavailableReason?: string
+  readonly surfaceLabel?: string
+}
+
+export interface PlacementLocation {
+  readonly id: string
+  readonly name?: string
+  readonly mode: 'existing' | 'new'
+}
+
+export interface PlacementPreview {
+  readonly hostId: string
+  readonly surfaceLabel: string
+  readonly appAvailable: boolean
+  readonly space: PlacementLocation & { readonly folder?: string }
+  readonly tab: PlacementLocation
+  readonly pane: { readonly mode: 'new' }
+}
+
+export interface PlacementPreviewRequest {
+  readonly proposalId: string
+  readonly hostId: string
+  readonly name: string
+  readonly cwd: string
+}
+
+export interface PlacementPreviewResponse {
+  readonly preview: PlacementPreview | null
 }
 
 export interface HostsStatusResponse {

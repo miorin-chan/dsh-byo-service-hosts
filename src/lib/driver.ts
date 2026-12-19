@@ -8,6 +8,7 @@
 
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { basename } from 'node:path'
 import type {
   CommandStep,
   DiscoverJsonFields,
@@ -16,7 +17,7 @@ import type {
   PresentationDiscoverSpec,
   ProbeSpec,
 } from './config.js'
-import type { DiscoveredEntry, HostAvailability } from './protocol.js'
+import type { DiscoveredEntry, HostAvailability, PlacementPreview } from './protocol.js'
 import {
   canonicalizePath,
   defaultPm2Home,
@@ -225,13 +226,21 @@ function readFirstField(obj: Record<string, unknown>, paths: readonly string[] |
   return undefined
 }
 
+interface DiscoveredContainer {
+  readonly id: string
+  readonly name?: string
+  readonly folder: string
+  readonly tabs?: readonly unknown[]
+  readonly depth: number
+}
+
 function selectPresentationContainer(
   containers: readonly unknown[],
   spec: PresentationDiscoverSpec,
   cwd: string,
-): string | undefined {
+): DiscoveredContainer | undefined {
   const cwdCanon = canonicalizePath(cwd)
-  let best: { readonly id: string; readonly depth: number } | undefined
+  let best: DiscoveredContainer | undefined
   for (const raw of containers) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
     const obj = raw as Record<string, unknown>
@@ -241,28 +250,49 @@ function selectPresentationContainer(
     if (id === undefined || folder === undefined) continue
     const folderCanon = canonicalizePath(folder)
     if (!isWithinWorkspace(cwdCanon, folderCanon)) continue
-    if (best === undefined || folderCanon.length > best.depth) best = { id, depth: folderCanon.length }
+    if (best === undefined || folderCanon.length > best.depth) {
+      const name = readFirstField(obj, spec.nameFields)
+      const tabsValue = spec.tabsPath === undefined ? undefined : getDotPath(obj, spec.tabsPath)
+      best = {
+        id,
+        folder: folderCanon,
+        depth: folderCanon.length,
+        ...(name === undefined ? {} : { name }),
+        ...(Array.isArray(tabsValue) ? { tabs: tabsValue } : {}),
+      }
+    }
   }
-  return best?.id
+  return best
 }
 
-interface ResolvedPresentation {
-  readonly container: string
-  readonly leaf: string
-  readonly available: boolean
+function findExistingTab(
+  tabs: readonly unknown[] | undefined,
+  spec: PresentationDiscoverSpec,
+  leafId: string,
+): { readonly id: string; readonly name?: string } | undefined {
+  if (tabs === undefined || spec.tabsPath === undefined || spec.tabIdFields === undefined) return undefined
+  for (const raw of tabs) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const obj = raw as Record<string, unknown>
+    const id = readFirstField(obj, spec.tabIdFields)
+    if (id !== leafId) continue
+    const name = readFirstField(obj, spec.tabNameFields)
+    return { id, ...(name === undefined ? {} : { name }) }
+  }
+  return undefined
 }
 
-async function resolvePresentation(
+export async function resolvePresentationPreview(
   runner: SubprocessRunner,
   profile: HostProfile,
   vars: TemplateVars,
   cwd: string,
   signal?: AbortSignal,
-): Promise<ResolvedPresentation | undefined> {
+): Promise<PlacementPreview | undefined> {
   const spec = profile.presentation
   if (spec === undefined) return undefined
   let available = false
-  let matched: string | undefined
+  let matched: DiscoveredContainer | undefined
   try {
     const result = await runner.run({
       argv: expandArgv(spec.discover.argv, vars),
@@ -281,9 +311,31 @@ async function resolvePresentation(
   } catch {
     // The host app is closed or unreachable: place the terminal in a fresh container.
   }
-  const container = matched ?? expandText(spec.newContainerId, vars)
-  const leaf = expandText(spec.leafId, { ...vars, container })
-  return { container, leaf, available }
+  const folder = canonicalizePath(vars.cwd ?? cwd)
+  const containerId = matched?.id ?? expandText(spec.newContainerId, vars)
+  const leafVars: TemplateVars = { ...vars, container: containerId }
+  const leafId = expandText(spec.leafId, leafVars)
+  const tabName = expandText(spec.leafName ?? '{{title}}', { ...leafVars, leaf: leafId })
+  const existingTab = matched === undefined ? undefined : findExistingTab(matched.tabs, spec.discover, leafId)
+  return {
+    hostId: profile.id,
+    surfaceLabel: spec.surfaceLabel ?? profile.label,
+    appAvailable: available,
+    space: {
+      id: containerId,
+      name: matched?.name ?? (basename(folder) || folder),
+      mode: matched === undefined ? 'new' : 'existing',
+      folder: matched?.folder ?? folder,
+    },
+    tab: existingTab === undefined
+      ? { id: leafId, name: tabName, mode: 'new' }
+      : {
+          id: leafId,
+          ...(existingTab.name === undefined ? {} : { name: existingTab.name }),
+          mode: 'existing',
+        },
+    pane: { mode: 'new' },
+  }
 }
 
 function collectJsonObjects(root: unknown, fields: DiscoverJsonFields, itemsPath?: string): Record<string, unknown>[] {
@@ -425,10 +477,10 @@ export async function spawnService(
     }
   }
 
-  const presentation = await resolvePresentation(runner, profile, vars, cwd, options.signal)
+  const presentation = await resolvePresentationPreview(runner, profile, vars, cwd, options.signal)
   const spawnVars: TemplateVars = presentation === undefined
     ? vars
-    : { ...vars, container: presentation.container, leaf: presentation.leaf }
+    : { ...vars, container: presentation.space.id, leaf: presentation.tab.id }
 
   const spawnResult = await runStep(runner, profile.spawn, spawnVars, cwd, options.signal)
   if (spawnResult.exitCode !== 0 || spawnResult.timedOut) {
@@ -474,7 +526,7 @@ export async function spawnService(
       throw new Error(`afterSpawn step failed on ${profile.label}: ${failureDetail(result)}`)
     }
   }
-  if (presentation?.available === true && profile.presentation?.name !== undefined) {
+  if (presentation?.appAvailable === true && profile.presentation?.name !== undefined) {
     const result = await runStep(runner, profile.presentation.name, fullVars, cwd, options.signal)
     if ((result.exitCode !== 0 || result.timedOut) && !profile.presentation.name.ignoreFailure) {
       try {

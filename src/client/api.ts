@@ -5,12 +5,16 @@
 
 import {
   HOSTS_STATUS_PATH,
+  PLACEMENT_PREVIEW_PATH,
   PROPOSALS_DECIDE_PATH,
   PROPOSALS_EVENTS_PATH,
   SETTINGS_PATH,
   type DecideApiResponse,
   type HostsStatusResponse,
   type LaunchDecision,
+  type PlacementPreview,
+  type PlacementPreviewRequest,
+  type PlacementPreviewResponse,
   type RuntimeSettings,
   type SettingsResponse,
 } from '../lib/protocol.js'
@@ -74,4 +78,20 @@ export async function fetchHostsStatus(signal?: AbortSignal): Promise<HostsStatu
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HostsStatusResponse
+}
+
+export async function fetchPlacementPreview(
+  request: PlacementPreviewRequest,
+  signal?: AbortSignal,
+): Promise<PlacementPreview | undefined> {
+  const response = await fetch(apiUrl(PLACEMENT_PREVIEW_PATH), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(request),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const payload = await response.json() as PlacementPreviewResponse
+  return payload.preview ?? undefined
 }

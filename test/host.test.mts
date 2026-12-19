@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import { apply, inject, name } from '../index.js'
 import {
   HOSTS_STATUS_PATH,
+  PLACEMENT_PREVIEW_PATH,
   PROPOSALS_DECIDE_PATH,
   PROPOSALS_EVENTS_PATH,
   SETTINGS_PATH,
@@ -198,6 +199,7 @@ describe('Host plugin entry', () => {
       assert.ok(host.routes.has(PROPOSALS_DECIDE_PATH))
       assert.ok(host.routes.has(HOSTS_STATUS_PATH))
       assert.ok(host.routes.has(SETTINGS_PATH))
+      assert.ok(host.routes.has(PLACEMENT_PREVIEW_PATH))
 
       const statusRes = await host.routes.get(HOSTS_STATUS_PATH)!.fetch(new Request(`http://localhost${HOSTS_STATUS_PATH}`))
       assert.equal(statusRes.status, 200)
@@ -216,6 +218,15 @@ describe('Host plugin entry', () => {
         body: JSON.stringify({ decisionMode: 'auto', preferredHost: 'tmux', readinessWindowMs: 2500 }),
       }))
       assert.equal(goodPost.status, 200)
+
+      const badPreview = await host.routes.get(PLACEMENT_PREVIEW_PATH)!.fetch(
+        new Request(`http://localhost${PLACEMENT_PREVIEW_PATH}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        }),
+      )
+      assert.equal(badPreview.status, 400)
       const goodJson = await goodPost.json() as { settings: { decisionMode: string; preferredHost: string; readinessWindowMs: number } }
       assert.deepEqual(goodJson.settings, {
         decisionMode: 'auto',

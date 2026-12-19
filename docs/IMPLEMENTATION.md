@@ -76,17 +76,27 @@ export interface PresentationDiscoverSpec {
   /** 候选字段：容器 id 与工作目录。 */
   readonly idFields: readonly string[]
   readonly folderFields: readonly string[]
+  /** 容器显示名称字段，用于预览。 */
+  readonly nameFields?: readonly string[]
   /** 可选机器字段；非空表示远端容器，不参与本地匹配。 */
   readonly machineFields?: readonly string[]
+  /** 容器内 tabs 数组点路径与字段，用于预览已有标签页。 */
+  readonly tabsPath?: string
+  readonly tabIdFields?: readonly string[]
+  readonly tabNameFields?: readonly string[]
 }
 
 /** 可选的服务终端呈现规则：先发现已有容器，再挂入匹配项或新建。 */
 export interface PresentationSpec {
+  /** 应用展示层名称，如 `herdr-app`。 */
+  readonly surfaceLabel?: string
   readonly discover: PresentationDiscoverSpec
   /** 未匹配到包含 `cwd` 的容器时使用的新容器 id 模板。 */
   readonly newContainerId: string
   /** 服务终端加入的标签页/窗格组 id 模板。 */
   readonly leafId: string
+  /** 新建标签页/窗格组的显示名模板。 */
+  readonly leafName?: string
   /** 可选命名步骤，接收 `{{container}}`、`{{leaf}}`。 */
   readonly name?: CommandStep
 }
@@ -292,10 +302,11 @@ export interface WorkspaceRecord {
   `{ argv: ['hc', 'run', '--bg', '--json', '--keep', '--cwd', '{{cwd}}', '--no-parent', '--no-notify', '--label', 'herdr.space={{container}}', '--label', 'herdr.tab={{leaf}}', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '"address"\\s*:\\s*"([^"]+)"', group: 1 } }`
 - `afterSpawn`: `[]`
 - `presentation`:
+  - `surfaceLabel`: `'herdr-app'`；
   - `discover`:
-    `{ argv: ['herdr-app', 'ls'], containersPath: 'spaces', idFields: ['id'], folderFields: ['folder'], machineFields: ['machine'] }`
+    `{ argv: ['herdr-app', 'ls'], containersPath: 'spaces', idFields: ['id'], folderFields: ['folder'], nameFields: ['name'], machineFields: ['machine'], tabsPath: 'tabs', tabIdFields: ['id'], tabNameFields: ['name'] }`
     （只读发现本地空间，按 `cwd` 落在空间 `folder` 内的规则选择最深匹配，不切换当前聚焦空间/标签页）；
-  - `newContainerId`: `'dsh-{{workspaceKey}}'`；`leafId`: `'{{id}}'`；
+  - `newContainerId`: `'dsh-{{workspaceKey}}'`；`leafId`: `'{{id}}'`；`leafName`: `'{{title}}'`；
   - `name`:
     `{ argv: ['herdr-app', 'do', 'tab.rename', '--id', '{{leaf}}', '--name', '{{title}}'], retries: 12, retryDelayMs: 150, ignoreFailure: true }`
     （等待 `herdr-app` 采纳标签后命名；发现失败时跳过且不影响服务启动）。
@@ -382,9 +393,11 @@ export interface WorkspaceRecord {
   - `ctx.inject(['connection'], scope => ...)`：
     注册同源鉴权路由 `/api/byo-service-hosts/proposals/events`（SSE 推送当前待决提案与心跳，
     同时追踪活跃前端订阅计数）、`/api/byo-service-hosts/proposals/decide`（POST 校验并提交用户最终确认或取消结果）、
-    `/api/byo-service-hosts/hosts/status`（GET 主动探测全部启用宿主的实时三态可用性，供详情页打开或手动刷
-    新展示 `StateDot`）与 `/api/byo-service-hosts/settings`（GET/POST 读取并热更新运行期详情页设置覆写，
-    持久化至 `storageDomain` `meta` 表，无需引入 `@deepseek-ai/schemastery` 运行时打包）。
+    `/api/byo-service-hosts/hosts/status`（GET 主动探测全部启用宿主的实时三态可用性，
+    供详情页打开或手动刷新展示 `StateDot`）、
+    `/api/byo-service-hosts/settings`（GET/POST 读取并热更新运行期详情页设置覆写，持久化至 `storageDomain` `meta` 表，
+    无需引入 `@deepseek-ai/schemastery` 运行时打包）与 `/api/byo-service-hosts/placement/preview`（POST 按待决提案、
+    宿主、名称与 `cwd` 只读预览空间/标签页/窗格位置）。
   - `ctx.inject(['storageDomain'], scope => ...)`：挂载 `byo_service_hosts` 持久化域，停用时执行 `domain.close()`。
   - 可选读取 `ctx.get('approval')`：当会话被显式置于无头 `never` 审批策略且插件处于 `decisionMode: 'ask'` 时，
     直接以不可交互拒绝，避免无头会话无限挂起。
@@ -409,6 +422,9 @@ export interface WorkspaceRecord {
   - 预填推荐的 `name`、`hostId`（通过原生 `Menu` 下拉展示每个候选宿主的 `label`、三态 `StateDot` 与状态文案，
     不可用项禁用并以简短说明作为禁用原因）、`command` 与 `cwd`，不展示原始探测输出与形态说明；
     前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
+  - 当所选宿主带有 `surfaceLabel`（声明了 `presentation`）时，
+    防抖请求 `/api/byo-service-hosts/placement/preview` 并以原生列表展示空间（已有/新建）、
+    标签页（已有/新建与名称）和新建窗格；应用不可达时显示提示，切换宿主或修改名称、目录后自动刷新；
   - 出现时将焦点移入名称字段，使 `Enter` 快捷确认（在焦点未处于非法状态时提交）与 `Esc` 取消无需先点击卡片即可生效；
     名称或命令被改为非法值时在字段下方就地显示校验提示；收到 Host SSE 撤回或取消事件时立即移除待决载体，恢复原生输入框。
 - 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供三行平铺设置：

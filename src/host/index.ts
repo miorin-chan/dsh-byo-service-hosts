@@ -28,6 +28,7 @@ import { ServiceManager } from '../lib/manager.js'
 import { BUILTIN_PRESETS } from '../lib/presets.js'
 import {
   HOSTS_STATUS_PATH,
+  PLACEMENT_PREVIEW_PATH,
   PLUGIN_ID,
   PROPOSALS_DECIDE_PATH,
   PROPOSALS_EVENTS_PATH,
@@ -285,6 +286,49 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
           const settings = await manager.updateSettings(patch)
           const hosts = await manager.probeHosts(signal)
           return jsonResponse({ settings, hosts })
+        } catch (error) {
+          return jsonResponse(
+            { ok: false, error: error instanceof Error ? error.message : String(error) },
+            400,
+          )
+        }
+      },
+    }))
+
+    disposers.push(scope.connection.fetch.register({
+      path: PLACEMENT_PREVIEW_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      async fetch(request) {
+        let body: unknown
+        try {
+          body = await request.json()
+        } catch {
+          return jsonResponse({ ok: false, error: 'request body must be valid JSON' }, 400)
+        }
+        if (
+          !isRecord(body)
+          || typeof body.proposalId !== 'string'
+          || typeof body.hostId !== 'string'
+          || typeof body.name !== 'string'
+          || typeof body.cwd !== 'string'
+        ) {
+          return jsonResponse({ ok: false, error: 'proposalId, hostId, name, and cwd are required' }, 400)
+        }
+        const proposal = broker.getPendingProposal(body.proposalId)
+        if (proposal === undefined) {
+          return jsonResponse({ ok: false, error: `proposal "${body.proposalId}" is no longer pending` }, 400)
+        }
+        try {
+          const signal = AbortSignal.any([request.signal, lifetime.signal])
+          const preview = await manager.previewPlacement(
+            proposal.workspacePath,
+            body.hostId,
+            body.name,
+            body.cwd,
+            signal,
+          )
+          return jsonResponse({ preview: preview ?? null })
         } catch (error) {
           return jsonResponse(
             { ok: false, error: error instanceof Error ? error.message : String(error) },

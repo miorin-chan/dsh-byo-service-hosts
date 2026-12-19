@@ -6,6 +6,7 @@ import {
   probeHostAvailability,
   probeService,
   readServiceLogs,
+  resolvePresentationPreview,
   sendServiceInput,
   spawnService,
   stopServiceSlot,
@@ -397,6 +398,87 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       '/bin/zsh',
     ])
     assert.equal(renames, 2)
+  })
+
+  test('resolvePresentationPreview reports the chosen space, existing or new tab, and new pane', async () => {
+    const { runner, calls } = mockRunner({
+      onRun(argv) {
+        if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              spaces: [
+                {
+                  id: 'sp-ws',
+                  name: 'repo',
+                  folder: '/tmp/dsh-prev-ws',
+                  machine: null,
+                  tabs: [{ id: 'dsh-x-web', name: 'repo:web' }],
+                },
+                {
+                  id: 'sp-remote',
+                  name: 'remote',
+                  folder: '/tmp/dsh-prev-ws',
+                  machine: 'vps',
+                  tabs: [],
+                },
+              ],
+            }),
+            stderr: '',
+          }
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
+      },
+    })
+    const baseVars = {
+      id: 'dsh-x-web',
+      name: 'web',
+      title: 'repo:web',
+      cwd: '/tmp/dsh-prev-ws',
+      workspaceKey: 'abc123def456',
+    }
+    assert.deepEqual(
+      await resolvePresentationPreview(runner, HERDR_CORE_PRESET, baseVars, '/tmp/dsh-prev-ws'),
+      {
+        hostId: 'herdr-core',
+        surfaceLabel: 'herdr-app',
+        appAvailable: true,
+        space: { id: 'sp-ws', name: 'repo', mode: 'existing', folder: '/tmp/dsh-prev-ws' },
+        tab: { id: 'dsh-x-web', name: 'repo:web', mode: 'existing' },
+        pane: { mode: 'new' },
+      },
+    )
+    const newTab = await resolvePresentationPreview(
+      runner,
+      HERDR_CORE_PRESET,
+      { ...baseVars, id: 'dsh-x-api', name: 'api', title: 'repo:api' },
+      '/tmp/dsh-prev-ws',
+    )
+    assert.equal(newTab?.space.mode, 'existing')
+    assert.equal(newTab?.tab.mode, 'new')
+    assert.equal(newTab?.tab.name, 'repo:api')
+
+    const newSpace = await resolvePresentationPreview(
+      runner,
+      HERDR_CORE_PRESET,
+      { ...baseVars, cwd: '/tmp/dsh-other', title: 'other:web' },
+      '/tmp/dsh-other',
+    )
+    assert.equal(newSpace?.space.mode, 'new')
+    assert.equal(newSpace?.space.id, 'dsh-abc123def456')
+    assert.equal(newSpace?.space.name, 'dsh-other')
+    assert.equal(newSpace?.space.folder, '/tmp/dsh-other')
+    assert.equal(newSpace?.tab.mode, 'new')
+    assert.equal(newSpace?.tab.name, 'other:web')
+    assert.equal(newSpace?.appAvailable, true)
+    assert.equal(calls.length, 3)
+
+    const { runner: closedRunner } = mockRunner({
+      onRun: () => ({ exitCode: 1, stdout: '', stderr: 'window is not running' }),
+    })
+    const closed = await resolvePresentationPreview(closedRunner, HERDR_CORE_PRESET, baseVars, '/tmp/dsh-prev-ws')
+    assert.equal(closed?.appAvailable, false)
+    assert.equal(closed?.space.mode, 'new')
   })
 
   test('probeService distinguishes live and finished hc terminals, keeps shell sentinel support, and sends input via hc', async () => {

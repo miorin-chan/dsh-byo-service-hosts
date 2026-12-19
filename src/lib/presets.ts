@@ -87,16 +87,22 @@ export const HERDR_CORE_PRESET: HostProfile = {
   },
   afterSpawn: [],
   presentation: {
+    surfaceLabel: 'herdr-app',
     discover: {
       argv: ['herdr-app', 'ls'],
       timeoutMs: 3_000,
       containersPath: 'spaces',
       idFields: ['id'],
       folderFields: ['folder'],
+      nameFields: ['name'],
       machineFields: ['machine'],
+      tabsPath: 'tabs',
+      tabIdFields: ['id'],
+      tabNameFields: ['name'],
     },
     newContainerId: 'dsh-{{workspaceKey}}',
     leafId: '{{id}}',
+    leafName: '{{title}}',
     name: {
       argv: ['herdr-app', 'do', 'tab.rename', '--id', '{{leaf}}', '--name', '{{title}}'],
       timeoutMs: 3_000,

@@ -63,17 +63,27 @@ export interface PresentationDiscoverSpec {
   /** Candidate object fields carrying each container's id and folder. */
   readonly idFields: readonly string[]
   readonly folderFields: readonly string[]
+  /** Candidate object fields carrying each container's display name. */
+  readonly nameFields?: readonly string[]
   /** When configured, containers whose field is non-empty belong to another machine and are skipped. */
   readonly machineFields?: readonly string[]
+  /** Dot path to a container's tabs array, enabling existing-tab detection for previews. */
+  readonly tabsPath?: string
+  readonly tabIdFields?: readonly string[]
+  readonly tabNameFields?: readonly string[]
 }
 
 export interface PresentationSpec {
+  /** User-facing name of the app surface, for example `herdr-app`. */
+  readonly surfaceLabel?: string
   /** Read-only discovery of the host app's existing containers. Failure falls back to a new container. */
   readonly discover: PresentationDiscoverSpec
   /** Id template for a new container when no discovered container contains the service cwd. */
   readonly newContainerId: string
   /** Id template for the tab/pane group the service terminal joins. */
   readonly leafId: string
+  /** Display-name template for a newly created tab/pane group. */
+  readonly leafName?: string
   /** Optional command that names the placed tab/pane after adoption; receiving `{{container}}` / `{{leaf}}`. */
   readonly name?: CommandStep
 }
@@ -295,21 +305,42 @@ function parsePresentationSpec(value: unknown, path: string): PresentationSpec {
   const containersPath = requireNonEmptyString(discoverObj.containersPath, `${path}.discover.containersPath`)
   const idFields = parseStringArray(discoverObj.idFields, `${path}.discover.idFields`)
   const folderFields = parseStringArray(discoverObj.folderFields, `${path}.discover.folderFields`)
+  const nameFields = discoverObj.nameFields === undefined
+    ? undefined
+    : parseStringArray(discoverObj.nameFields, `${path}.discover.nameFields`)
   const machineFields = discoverObj.machineFields === undefined
     ? undefined
     : parseStringArray(discoverObj.machineFields, `${path}.discover.machineFields`)
+  const tabsPath = discoverObj.tabsPath === undefined
+    ? undefined
+    : requireNonEmptyString(discoverObj.tabsPath, `${path}.discover.tabsPath`)
+  const tabIdFields = discoverObj.tabIdFields === undefined
+    ? undefined
+    : parseStringArray(discoverObj.tabIdFields, `${path}.discover.tabIdFields`)
+  const tabNameFields = discoverObj.tabNameFields === undefined
+    ? undefined
+    : parseStringArray(discoverObj.tabNameFields, `${path}.discover.tabNameFields`)
+  const surfaceLabel = obj.surfaceLabel === undefined
+    ? undefined
+    : requireNonEmptyString(obj.surfaceLabel, `${path}.surfaceLabel`)
   const name = obj.name === undefined ? undefined : parseCommandStep(obj.name, `${path}.name`)
   return {
+    ...(surfaceLabel === undefined ? {} : { surfaceLabel }),
     discover: {
       argv,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
       containersPath,
       idFields,
       folderFields,
+      ...(nameFields === undefined ? {} : { nameFields }),
       ...(machineFields === undefined ? {} : { machineFields }),
+      ...(tabsPath === undefined ? {} : { tabsPath }),
+      ...(tabIdFields === undefined ? {} : { tabIdFields }),
+      ...(tabNameFields === undefined ? {} : { tabNameFields }),
     },
     newContainerId: requireNonEmptyString(obj.newContainerId, `${path}.newContainerId`),
     leafId: requireNonEmptyString(obj.leafId, `${path}.leafId`),
+    ...(obj.leafName === undefined ? {} : { leafName: requireNonEmptyString(obj.leafName, `${path}.leafName`) }),
     ...(name === undefined ? {} : { name }),
   }
 }

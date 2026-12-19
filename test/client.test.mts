@@ -106,7 +106,14 @@ const plugin = registration.factory(mod => {
     proposal: LaunchProposal,
     submit: (decision: LaunchDecision) => Promise<{ ok: boolean; error?: string }>,
   ) => { key: string; proposal: LaunchProposal }
-  ServiceLaunchComposer: React.FC<{ matched: unknown; t: (k: string, vars?: Record<string, string>) => string }>
+  ServiceLaunchComposer: React.FC<{
+    matched: unknown
+    t: (k: string, vars?: Record<string, string>) => string
+    requestPlacementPreview?: (
+      request: { proposalId: string; hostId: string; name: string; cwd: string },
+      signal?: AbortSignal,
+    ) => Promise<unknown>
+  }>
   SettingsPanel: React.FC<{ view: string; t: (k: string) => string; api?: unknown }>
 }
 
@@ -297,6 +304,84 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
 
     const launchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
     assert.equal(launchBtn.props.disabled, true)
+    await act(async () => { renderer.unmount() })
+  })
+
+  test('ServiceLaunchComposer shows the herdr-app placement target and refreshes it from the host', async () => {
+    const base = sampleProposal()
+    const proposal = {
+      ...base,
+      proposalId: 'p-preview',
+      recommendedHostId: 'herdr-core',
+      candidates: base.candidates.map(candidate => candidate.id === 'herdr-core'
+        ? {
+            ...candidate,
+            availability: 'active' as const,
+            available: true,
+            unavailableReason: undefined,
+            surfaceLabel: 'herdr-app',
+            recommended: true,
+          }
+        : { ...candidate, recommended: false }),
+    }
+    const requests: Array<{ proposalId: string; hostId: string; name: string; cwd: string }> = []
+    const preview = {
+      hostId: 'herdr-core',
+      surfaceLabel: 'herdr-app',
+      appAvailable: true,
+      space: { id: 'sp-ws', name: 'repo', mode: 'existing' as const, folder: '/tmp/ws' },
+      tab: { id: 'dsh-web', name: 'repo:web', mode: 'existing' as const },
+      pane: { mode: 'new' as const },
+    }
+    const pending = new plugin.PendingServiceLaunch(proposal, async () => ({ ok: true }))
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, {
+          matched: pending,
+          t: tStub,
+          requestPlacementPreview: async request => {
+            requests.push(request)
+            if (requests.length === 1) return preview
+            return {
+              ...preview,
+              appAvailable: false,
+              space: { id: 'dsh-other', name: 'other', mode: 'new' as const, folder: '/tmp/other' },
+              tab: { id: 'dsh-other-api', name: 'other:api', mode: 'new' as const },
+            }
+          },
+        }),
+      )
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const rendered = JSON.stringify(renderer.toJSON()).replaceAll('\\"', '"')
+    assert.match(rendered, /placementTitle:\{"surface":"herdr-app"\}/)
+    assert.match(rendered, /placementExistingSpace:\{"name":"repo"\}/)
+    assert.match(rendered, /placementExistingTab:\{"name":"repo:web"\}/)
+    assert.match(rendered, /placementNewPane/)
+    assert.deepEqual(requests[0], {
+      proposalId: 'p-preview',
+      hostId: 'herdr-core',
+      name: 'web',
+      cwd: '.',
+    })
+
+    const inputs = renderer.root.findAllByType('input')
+    await act(async () => {
+      inputs[1]!.props.onChange({ target: { value: 'apps/web' } })
+      inputs[0]!.props.onChange({ target: { value: 'api' } })
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    assert.deepEqual(requests.at(-1), {
+      proposalId: 'p-preview',
+      hostId: 'herdr-core',
+      name: 'api',
+      cwd: 'apps/web',
+    })
+    const refreshed = JSON.stringify(renderer.toJSON()).replaceAll('\\"', '"')
+    assert.match(refreshed, /placementNewSpace:\{"name":"other"\}/)
+    assert.match(refreshed, /placementNewTab:\{"name":"other:api"\}/)
+    assert.match(refreshed, /placementAppUnavailable:\{"surface":"herdr-app"\}/)
     await act(async () => { renderer.unmount() })
   })
 

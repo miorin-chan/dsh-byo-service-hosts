@@ -12,6 +12,7 @@ import {
   probeHostAvailability,
   probeService,
   readServiceLogs,
+  resolvePresentationPreview,
   sendServiceInput,
   spawnService,
   stopServiceSlot,
@@ -28,6 +29,7 @@ import {
   type LaunchDecision,
   type LaunchIntent,
   type LaunchProposal,
+  type PlacementPreview,
   type RuntimeSettings,
 } from './protocol.js'
 import type { ServiceLease, ServicePreference, ServiceStore, WorkspaceRecord } from './store.js'
@@ -282,8 +284,41 @@ export class ServiceManager {
         availability: result.availability,
         available: result.availability !== 'unavailable',
         ...(result.reason === undefined ? {} : { unavailableReason: result.reason }),
+        ...(profile.presentation === undefined
+          ? {}
+          : { surfaceLabel: profile.presentation.surfaceLabel ?? profile.label }),
       }
     }))
+  }
+
+  /**
+   * Preview the placement target for a host with `presentation`, without spawning.
+   * Returns undefined when the host does not present terminals in an app surface.
+   */
+  async previewPlacement(
+    workspaceRoot: string,
+    hostId: string,
+    name: string,
+    cwdSubpath: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<PlacementPreview | undefined> {
+    if (!isValidServiceName(name)) {
+      throw new Error(`service name "${name}" must match /^[a-z][a-z0-9-]{0,31}$/`)
+    }
+    const profile = this.getProfile(hostId)
+    if (profile === undefined || !profile.enabled || profile.presentation === undefined) return undefined
+    const workspaceReal = canonicalizePath(workspaceRoot)
+    const wsKey = workspaceKeyOf(workspaceReal)
+    const { absoluteCwd } = resolveWorkspaceSubpath(workspaceReal, cwdSubpath)
+    const vars: TemplateVars = {
+      id: sanitizeSlotId(workspaceReal, name),
+      name,
+      title: makeServiceTitle(workspaceReal, name),
+      cwd: absoluteCwd,
+      shell: this.shell,
+      workspaceKey: wsKey.slice(0, 12),
+    }
+    return await resolvePresentationPreview(this.runner, profile, vars, absoluteCwd, signal)
   }
 
   private leaseVars(workspaceReal: string, lease: ServiceLease): TemplateVars {

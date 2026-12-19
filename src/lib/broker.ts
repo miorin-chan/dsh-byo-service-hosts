@@ -136,6 +136,11 @@ export class LaunchProposalBroker {
     })
   }
 
+  /** Read a still-pending proposal (used for placement previews). */
+  getPendingProposal(proposalId: string): LaunchProposal | undefined {
+    return this.pending.get(proposalId)?.proposal
+  }
+
   /** Settle a pending proposal from an authenticated Client POST request. */
   decide(rawPayload: unknown): DecideApiResponse {
     let decision: LaunchDecision
