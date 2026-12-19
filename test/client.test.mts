@@ -306,4 +306,83 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
 
     await act(async () => { renderer.unmount() })
   })
+
+  test('optionally publishes pending launch proposals to sidebarActivityHub and opens session on activate', () => {
+    const prevES = (globalThis as Record<string, unknown>).EventSource
+    let esListener: ((ev: { data: string }) => void) | undefined
+    class MockEventSource {
+      addEventListener(type: string, cb: (ev: { data: string }) => void) {
+        if (type === 'message') esListener = cb
+      }
+      removeEventListener() {}
+      close() {}
+    }
+    ;(globalThis as Record<string, unknown>).EventSource = MockEventSource
+    try {
+      const effects: Array<() => void> = []
+      const hubEffects: Array<() => void> = []
+      const registered = new Map<string, Record<string, unknown>>()
+      const opened: string[] = []
+      let injectCb: ((scope: unknown) => void) | undefined
+
+      plugin.apply({
+        effect(install: () => () => void) { effects.push(install()) },
+        inject(names: string[], cb: (scope: unknown) => void) {
+          assert.deepEqual(names, ['sidebarActivityHub'])
+          injectCb = cb
+        },
+        get(name: string) {
+          if (name === 'sessions') {
+            return { list: { getSnapshot: () => ({ byId: { 'sess-1': { displayTitle: 'Web Preview' } } }), subscribe: () => () => {} } }
+          }
+          if (name === 'uiWorkspace') return { openSession: (id: string) => { opened.push(id) } }
+          return undefined
+        },
+        locale: {
+          register: () => () => {},
+          bind: () => (k: string) => k === 'hubKindTag' ? '服务' : k === 'hubMetaWaiting' ? '待确认' : k,
+          subscribe: () => () => {},
+        },
+        slots: { inject: (_n: string, install: () => () => void) => install(), register: () => () => {} },
+        uiSession: { registerPendingInteraction: () => () => () => {} },
+      })
+
+      assert.ok(injectCb)
+      const hubApi = {
+        version: 1,
+        surface: { getSnapshot: () => ({ wide: true, popoverOpen: false, listVisible: true }), subscribe: () => () => {} },
+        registerSource(src: Record<string, unknown>) {
+          registered.set(String(src.id), src)
+          return () => { registered.delete(String(src.id)) }
+        },
+      }
+      injectCb({
+        get: (name: string) => name === 'sidebarActivityHub' ? hubApi : undefined,
+        effect(install: () => () => void) { hubEffects.push(install()) },
+      })
+
+      esListener?.({ data: JSON.stringify({ proposals: [sampleProposal()] }) })
+      const src = registered.get('dsh-byo-service-hosts') as {
+        items: { getSnapshot: () => Array<Record<string, unknown>> }
+        onActivate: (id: string, ctx: { closePopover: () => void }) => void
+      }
+      assert.ok(src)
+      const items = src.items.getSnapshot()
+      assert.equal(items.length, 1)
+      assert.equal(items[0].kindLabel, '服务')
+      assert.equal(items[0].subtitle, 'Web Preview')
+      assert.equal(items[0].urgency, 'attention')
+
+      let closed = 0
+      src.onActivate('p-1', { closePopover: () => { closed += 1 } })
+      assert.deepEqual(opened, ['sess-1'])
+      assert.equal(closed, 1)
+
+      for (const dispose of hubEffects.reverse()) dispose()
+      assert.equal(registered.size, 0)
+      for (const dispose of effects.reverse()) dispose()
+    } finally {
+      ;(globalThis as Record<string, unknown>).EventSource = prevES
+    }
+  })
 })

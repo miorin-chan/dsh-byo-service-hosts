@@ -49,6 +49,8 @@ const en = {
   readinessReset: 'Reset',
   readinessInvalid: 'Enter a whole number between 500 and 30000.',
   hostsLoadError: 'Could not load settings from the DSH host.',
+  hubKindTag: 'Service',
+  hubMetaWaiting: 'Pending',
 }
 
 type BaseLabelKey = keyof typeof en
@@ -94,6 +96,8 @@ const baseLabels = {
     readinessReset: '重置',
     readinessInvalid: '请输入 500 到 30000 之间的整数。',
     hostsLoadError: '无法从 DSH 宿主读取设置。',
+    hubKindTag: '服务',
+    hubMetaWaiting: '待确认',
   },
   ja: {
     proposalStartTitle: 'サービスを起動',
@@ -134,6 +138,8 @@ const baseLabels = {
     readinessReset: 'リセット',
     readinessInvalid: '500〜30000 の整数を入力してください。',
     hostsLoadError: 'DSH ホストから設定を読み込めませんでした。',
+    hubKindTag: 'サービス',
+    hubMetaWaiting: '確認待ち',
   },
   de: {
     proposalStartTitle: 'Dienst starten',
@@ -174,6 +180,8 @@ const baseLabels = {
     readinessReset: 'Zurücksetzen',
     readinessInvalid: 'Gib eine Ganzzahl zwischen 500 und 30000 ein.',
     hostsLoadError: 'Einstellungen konnten nicht vom DSH-Host geladen werden.',
+    hubKindTag: 'Dienst',
+    hubMetaWaiting: 'Offen',
   },
   es: {
     proposalStartTitle: 'Iniciar servicio',
@@ -214,6 +222,8 @@ const baseLabels = {
     readinessReset: 'Restablecer',
     readinessInvalid: 'Introduce un número entero entre 500 y 30000.',
     hostsLoadError: 'No se pudieron cargar los ajustes desde el host DSH.',
+    hubKindTag: 'Servicio',
+    hubMetaWaiting: 'Pendiente',
   },
   fr: {
     proposalStartTitle: 'Lancer un service',
@@ -254,6 +264,8 @@ const baseLabels = {
     readinessReset: 'Réinitialiser',
     readinessInvalid: 'Entrez un entier entre 500 et 30000.',
     hostsLoadError: 'Impossible de charger les paramètres depuis l’hôte DSH.',
+    hubKindTag: 'Service',
+    hubMetaWaiting: 'En attente',
   },
   pt: {
     proposalStartTitle: 'Iniciar serviço',
@@ -294,6 +306,8 @@ const baseLabels = {
     readinessReset: 'Redefinir',
     readinessInvalid: 'Digite um número inteiro entre 500 e 30000.',
     hostsLoadError: 'Não foi possível carregar as configurações do host DSH.',
+    hubKindTag: 'Serviço',
+    hubMetaWaiting: 'Pendente',
   },
   ru: {
     proposalStartTitle: 'Запустить сервис',
@@ -334,6 +348,8 @@ const baseLabels = {
     readinessReset: 'Сбросить',
     readinessInvalid: 'Введите целое число от 500 до 30000.',
     hostsLoadError: 'Не удалось загрузить настройки с хоста DSH.',
+    hubKindTag: 'Сервис',
+    hubMetaWaiting: 'Ожидает',
   },
 } satisfies Record<string, Record<BaseLabelKey, string>>
 
