@@ -169,3 +169,23 @@ PASS  batch #1 (@miorin/dsh-byo-service-hosts)
   2. 对临时工作区预览 `preview-service`：返回新空间 `dsh-d25bf9298f93`（名称取目录 basename）、
      新标签页 `dsh-preview-new-JPISPw:preview-service` 与新窗格；
   3. 对未声明 `presentation` 的 `tmux` 宿主预览返回 `undefined`，启动卡不显示该区域。
+
+## 8. 启动方案卡可改选空间与标签页（2026-12-19，DSH 0.3.0-rc.4）
+
+本轮将打开位置从只读预览扩展为可编辑选择：预览接口同时返回可选空间及其 tabs、
+新建空间与新建标签页；卡片与共享抽屉使用原生菜单 / `select` 选择已有或新建空间、
+已有或新建标签页，窗格保持新建，选择随提案草稿保存并随确认提交 `placement`。
+启动时重新校验所选空间/标签页仍存在，已有标签页不重命名，显式新建标签页与已有 id 冲突时生成新 id。
+
+- **静态与单测**：`npm run check` 通过；42 项测试中 40 项通过、2 项因沙箱限制跳过、
+  0 失败；`tsc` 0 错误；构建产物与类型钉住均通过。
+  新增覆盖包括启动卡菜单改选空间/标签页并提交 `placement`、共享抽屉原生 `select` 改选、
+  驱动层显式选择已有标签页/冲突新标签页/过期与非法目标拒绝，以及决定负载中 `placement` 的解析与校验。
+- **真实 `herdr-app` 端到端验证**（当前 `default` 会话与打开的应用，结束后清理）：
+  1. 通过决定显式选择已有空间 `5esim`（`sp54f889700a9bf29039838c288a77a700`）与新建标签页：
+     服务终端 `t4m` 出现在该空间的新标签页 `default-workspace:place-one` 中，而非默认工作区空间；
+  2. 创建临时空间 `dsh-place-probe`（`sp2234a35954bbffb982d969318fd9b046`，tab `tb983df3fe693c3edd652268d45b67a40a`，
+     含终端 `t4n`）后显式选择该已有空间与已有标签页：服务终端 `t4p` 加入同一标签页（`terminals: ["t4n","t4p"]`），
+     标签页名称保持 `1` 未被改写；
+  3. 停止服务并通过 `tab.close` / `space.close` 与 `hc kill` / `hc rm` 清理，
+     确认 `herdr-app ls` 恢复原有 3 个空间且无残留测试终端。

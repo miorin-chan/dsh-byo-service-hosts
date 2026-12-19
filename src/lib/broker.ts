@@ -11,6 +11,7 @@ import {
   type DecideApiResponse,
   type LaunchDecision,
   type LaunchProposal,
+  type PlacementSelection,
   type ProposalStreamSnapshot,
 } from './protocol.js'
 
@@ -62,6 +63,29 @@ export function parseDecisionPayload(raw: unknown): LaunchDecision {
       throw new Error('command must be a non-empty string')
     }
     const cwd = typeof raw.cwd === 'string' && raw.cwd.trim() !== '' ? raw.cwd.trim() : '.'
+    let placement: PlacementSelection | undefined
+    if (raw.placement !== undefined && raw.placement !== null) {
+      if (!isRecord(raw.placement)) throw new Error('placement must be an object')
+      const { spaceMode, spaceId, tabMode, tabId } = raw.placement
+      if (spaceMode !== 'existing' && spaceMode !== 'new') {
+        throw new Error('placement.spaceMode must be "existing" or "new"')
+      }
+      if (tabMode !== 'existing' && tabMode !== 'new') {
+        throw new Error('placement.tabMode must be "existing" or "new"')
+      }
+      if (typeof spaceId !== 'string' || spaceId.trim() === '') {
+        throw new Error('placement.spaceId is required')
+      }
+      if (typeof tabId !== 'string' || tabId.trim() === '') {
+        throw new Error('placement.tabId is required')
+      }
+      placement = {
+        spaceMode,
+        spaceId: spaceId.trim(),
+        tabMode,
+        tabId: tabId.trim(),
+      }
+    }
     return {
       proposalId,
       action: 'confirm',
@@ -69,6 +93,7 @@ export function parseDecisionPayload(raw: unknown): LaunchDecision {
       hostId: raw.hostId.trim(),
       command: raw.command.trim(),
       cwd,
+      ...(placement === undefined ? {} : { placement }),
     }
   }
   throw new Error('action must be "confirm" or "cancel"')

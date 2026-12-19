@@ -4,8 +4,8 @@ All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this fi
 
 ## Unreleased
 
-- Show the planned `herdr-app` space, tab, and pane target in the launch confirmation card,
-  refreshing after host, name, or working-directory edits.
+- Let the launch confirmation card choose the `herdr-app` space and tab (existing or new,
+  with a new pane) while showing the target and refreshing after host, name, or working-directory edits.
 - Present `herdr-core` service terminals in `herdr-app` by discovering existing local spaces, placing a named tab
   in the best folder-matching space or a new space, and keeping the service runnable without the app.
 - Rename the built-in preset to `herdr-core` (no legacy alias) and migrate it

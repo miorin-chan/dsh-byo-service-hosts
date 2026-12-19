@@ -194,6 +194,7 @@ export type LaunchDecision =
       readonly hostId: string
       readonly command: string
       readonly cwd: string
+      readonly placement?: PlacementSelection
     }
   | {
       readonly proposalId: string
@@ -398,7 +399,7 @@ export interface WorkspaceRecord {
     供详情页打开或手动刷新展示 `StateDot`）、
     `/api/byo-service-hosts/settings`（GET/POST 读取并热更新运行期详情页设置覆写，持久化至 `storageDomain` `meta` 表，
     无需引入 `@deepseek-ai/schemastery` 运行时打包）与 `/api/byo-service-hosts/placement/preview`（POST 按待决提案、
-    宿主、名称与 `cwd` 只读预览空间/标签页/窗格位置）。
+    宿主、名称与 `cwd` 只读返回空间/标签页/窗格预览及可选空间、标签页列表）。
   - `ctx.inject(['storageDomain'], scope => ...)`：挂载 `byo_service_hosts` 持久化域，停用时执行 `domain.close()`。
   - 可选读取 `ctx.get('approval')`：当会话被显式置于无头 `never` 审批策略且插件处于 `decisionMode: 'ask'` 时，
     直接以不可交互拒绝，避免无头会话无限挂起。
@@ -423,8 +424,9 @@ export interface WorkspaceRecord {
     独立卡片沿用 `Menu` 和 `StateDot`。两处均展示宿主三态并禁用不可用项。
     前端提交前校验 `name` 合法、目标宿主可用且 `command` 非空；
   - 当所选宿主带有 `surfaceLabel`（声明了 `presentation`）时，
-    防抖请求 `/api/byo-service-hosts/placement/preview` 并以原生列表展示空间（已有/新建）、
-    标签页（已有/新建与名称）和新建窗格；应用不可达时显示提示，切换宿主或修改名称、目录后自动刷新；
+    防抖请求 `/api/byo-service-hosts/placement/preview` 并以原生控件允许改选空间（已有/新建）、
+    标签页（已有/新建与名称）；窗格固定为新建，应用不可达时显示提示，切换宿主或修改名称、目录后自动刷新；
+    选择保存在共享提案草稿中并随确认决定提交 `placement`。
   - 共享面板收起时保留草稿，独立卡片沿用名称字段聚焦与原快捷键。
     提交前同步校验快照与宿主可用性，发送期间锁定提案，失败可重试。
     SSE 撤回时先使旧实例失效，再移除待决载体。
@@ -454,12 +456,14 @@ export interface WorkspaceRecord {
    - `decisionMode === 'ask'`：校验存在在线前端订阅且会话未处于 `never` 策略（否则立即 fail-closed 报错）；
      通过 `LaunchProposalBroker.request(proposal, exec.signal)` 挂起等待用户提交或取消。
      收到 `confirm` 后再次校验用户编辑后的 `name`、目标 `hostId` 可用性、`cwd` 不越界及 `command` 非空，
-     再按最终 `(workspaceKey, finalName)` 获取互斥锁执行启动。
+     校验 `placement` 引用的空间/标签页仍存在后，再按最终 `(workspaceKey, finalName)` 获取互斥锁执行启动。
 4. **启动握手、取消回收与卸载不误杀**：
    - `spawn` + `afterSpawn` 后每 `400 ms` 轮询 `probe`（及 `readyPattern` / `shell` 哨兵所需的 `logs`），
      直至命中 `readyPattern`、进程退出或观察窗满；
-   - 声明了 `presentation` 的宿主会在 `spawn` 前只读发现已有容器，按 `cwd` 选择最深匹配或使用 `newContainerId`，
-     展开 `{{container}}` / `{{leaf}}` 后启动；发现可用时再执行带重试的 `name` 步骤。
+   - 声明了 `presentation` 的宿主会在 `spawn` 前只读发现已有容器；
+     无显式 `placement` 时按 `cwd` 选择最深匹配或使用 `newContainerId`，
+     显式选择则校验并采用所选空间/标签页（新标签页与已有标签页 id 冲突时生成新 id）；
+     展开 `{{container}}` / `{{leaf}}` 后启动，仅新建标签页时执行带重试的 `name` 步骤。
    - 若 `exec.signal` 在启动观察窗期间取消，立即以独立短超时对刚创建的 `handle` 执行尽力 `stop` 并清理租约；
    - 成功进入常驻后写入 `leases[finalName]` 与 `preferences[finalName]`，并在工具结果中明确返回最终 `name`、
      `host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`；

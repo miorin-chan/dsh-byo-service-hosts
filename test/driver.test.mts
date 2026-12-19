@@ -446,6 +446,16 @@ describe('driver availability probing, discovery, and lifecycle', () => {
         space: { id: 'sp-ws', name: 'repo', mode: 'existing', folder: '/tmp/dsh-prev-ws' },
         tab: { id: 'dsh-x-web', name: 'repo:web', mode: 'existing' },
         pane: { mode: 'new' },
+        options: {
+          spaces: [{
+            id: 'sp-ws',
+            name: 'repo',
+            folder: '/tmp/dsh-prev-ws',
+            tabs: [{ id: 'dsh-x-web', name: 'repo:web' }],
+          }],
+          newSpace: { id: 'dsh-abc123def456', name: 'dsh-prev-ws', folder: '/tmp/dsh-prev-ws' },
+          newTab: { id: 'dsh-x-web', name: 'repo:web' },
+        },
       },
     )
     const newTab = await resolvePresentationPreview(
@@ -479,6 +489,114 @@ describe('driver availability probing, discovery, and lifecycle', () => {
     const closed = await resolvePresentationPreview(closedRunner, HERDR_CORE_PRESET, baseVars, '/tmp/dsh-prev-ws')
     assert.equal(closed?.appAvailable, false)
     assert.equal(closed?.space.mode, 'new')
+  })
+
+  test('spawnService honors explicit space and tab selections and rejects stale targets', async () => {
+    const presetName = HERDR_CORE_PRESET.presentation!.name!
+    const fastProfile = {
+      ...HERDR_CORE_PRESET,
+      presentation: {
+        ...HERDR_CORE_PRESET.presentation!,
+        name: { ...presetName, retries: 1, retryDelayMs: 10 },
+      },
+    }
+    const spaces = {
+      spaces: [
+        {
+          id: 'sp-ws',
+          name: 'repo',
+          folder: '/tmp/dsh-sel-ws',
+          machine: null,
+          tabs: [
+            { id: 'dsh-x-web', name: 'repo:web' },
+            { id: 'tab-other', name: 'other' },
+          ],
+        },
+        {
+          id: 'sp-alt',
+          name: 'alt',
+          folder: '/tmp/dsh-other',
+          machine: null,
+          tabs: [{ id: 'tab-alt', name: 'alt tab' }],
+        },
+      ],
+    }
+    const makeRunner = () => {
+      let renames = 0
+      const { runner, calls } = mockRunner({
+        onRun(argv) {
+          if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+            return { exitCode: 0, stdout: JSON.stringify(spaces), stderr: '' }
+          }
+          if (argv[0] === 'hc' && argv[1] === 'run') {
+            return { exitCode: 0, stdout: '{"address":"t60","state":"live"}\n', stderr: '' }
+          }
+          if (argv[0] === 'herdr-app' && argv[1] === 'do') {
+            renames += 1
+            return { exitCode: 0, stdout: '{"ok":true}\n', stderr: '' }
+          }
+          return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
+        },
+      })
+      return { runner, calls, getRenames: () => renames }
+    }
+    const vars = {
+      id: 'dsh-x-web',
+      name: 'web',
+      title: 'repo:web',
+      cwd: '/tmp/dsh-sel-ws',
+      shell: '/bin/zsh',
+      command: 'pnpm dev',
+      workspaceKey: 'abc123def456',
+    }
+
+    const existing = makeRunner()
+    await spawnService(existing.runner, fastProfile, vars, '/tmp/dsh-sel-ws', {
+      placement: { spaceMode: 'existing', spaceId: 'sp-alt', tabMode: 'existing', tabId: 'tab-alt' },
+    })
+    assert.deepEqual(existing.calls[1].slice(10, 15), [
+      'herdr.space=sp-alt',
+      '--label',
+      'herdr.tab=tab-alt',
+      '--',
+      '/bin/zsh',
+    ])
+    assert.equal(existing.getRenames(), 0)
+    assert.equal(existing.calls.length, 2)
+
+    const collision = makeRunner()
+    await spawnService(collision.runner, fastProfile, vars, '/tmp/dsh-sel-ws', {
+      placement: { spaceMode: 'existing', spaceId: 'sp-ws', tabMode: 'new', tabId: 'ignored' },
+    })
+    const tabArg = String(collision.calls[1]![12])
+    assert.match(tabArg, /^herdr\.tab=dsh-x-web-[0-9a-f]{6}$/)
+    const newTabId = tabArg.slice('herdr.tab='.length)
+    assert.notEqual(newTabId, 'dsh-x-web')
+    assert.equal(collision.calls.length, 3)
+    assert.deepEqual(collision.calls[2], [
+      'herdr-app',
+      'do',
+      'tab.rename',
+      '--id',
+      newTabId,
+      '--name',
+      'repo:web',
+    ])
+
+    const stale = makeRunner()
+    await assert.rejects(
+      () => spawnService(stale.runner, fastProfile, vars, '/tmp/dsh-sel-ws', {
+        placement: { spaceMode: 'existing', spaceId: 'missing', tabMode: 'new', tabId: 'x' },
+      }),
+      /no longer available/,
+    )
+    const invalid = makeRunner()
+    await assert.rejects(
+      () => spawnService(invalid.runner, fastProfile, vars, '/tmp/dsh-sel-ws', {
+        placement: { spaceMode: 'new', spaceId: 'x', tabMode: 'existing', tabId: 'tab-alt' },
+      }),
+      /cannot choose an existing tab in a new space/,
+    )
   })
 
   test('probeService distinguishes live and finished hc terminals, keeps shell sentinel support, and sends input via hc', async () => {

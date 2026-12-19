@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { ByoServiceHostsConfig, HostProfile } from './config.js'
 import { validateDecisionMode, validateReadinessWindowMs } from './config.js'
 import {
+  applyPlacementSelection,
   discoverEntries,
   probeHostAvailability,
   probeService,
@@ -639,6 +640,23 @@ export class ServiceManager {
       || finalSubpath !== proposal.recommendedCwd
     )
 
+    if (decision.placement !== undefined) {
+      if (targetProfile.presentation === undefined) {
+        throw new Error(`service host "${targetProfile.label}" does not support choosing an opening location`)
+      }
+      const preview = await this.previewPlacement(
+        workspaceReal,
+        targetProfile.id,
+        decision.name,
+        finalSubpath,
+        options.signal,
+      )
+      if (preview === undefined) {
+        throw new Error(`service host "${targetProfile.label}" cannot preview an opening location`)
+      }
+      applyPlacementSelection(preview, decision.placement)
+    }
+
     const readinessBudgetMs = call.readyTimeoutMs === undefined
       ? settings.readinessWindowMs
       : validateReadinessWindowMs(call.readyTimeoutMs, 'readyTimeoutMs')
@@ -686,6 +704,7 @@ export class ServiceManager {
       const { handle } = await spawnService(this.runner, targetProfile, baseVars, finalCwd, {
         cleanupExisting: !justStoppedSameHost,
         signal: options.signal,
+        ...(decision.placement === undefined ? {} : { placement: decision.placement }),
       })
 
       const startedAt = this.now()

@@ -27,15 +27,24 @@ import {
   type LaunchProposal,
   type PlacementPreview,
   type PlacementPreviewRequest,
+  type PlacementSelection,
+  type PlacementSpaceOption,
 } from '../lib/protocol.js'
 import { fetchPlacementPreview } from './api.js'
 import type { LabelKey, NS } from './locales.js'
+
+const NEW_SPACE_VALUE = '__dsh_byo_new_space__'
+const NEW_TAB_VALUE = '__dsh_byo_new_tab__'
 
 interface Draft {
   name: string
   selectedHostId: string
   command: string
   cwd: string
+  placementChoice?: {
+    space?: string | null
+    tab?: string | null
+  }
 }
 
 interface LaunchState extends Draft {
@@ -85,7 +94,11 @@ export class PendingServiceLaunch implements SessionPendingInteractionBase {
     this.update({ phase, error: undefined })
   }
 
-  async decide(action: LaunchDecision['action'], snapshot: LaunchState) {
+  async decide(
+    action: LaunchDecision['action'],
+    snapshot: LaunchState,
+    placement?: PlacementSelection,
+  ) {
     if (this.state !== snapshot || snapshot.phase !== 'ready') return
     const { name, selectedHostId: hostId, command, cwd } = snapshot
     if (action === 'confirm' && (!isValidServiceName(name.trim()) || !command.trim()
@@ -95,6 +108,7 @@ export class PendingServiceLaunch implements SessionPendingInteractionBase {
     try {
       const result = await this.submit(action === 'cancel' ? { proposalId, action } : {
         proposalId, action, name: name.trim(), hostId, command: command.trim(), cwd: cwd.trim() || '.',
+        ...(placement === undefined ? {} : { placement }),
       })
       if (!result.ok) throw new Error(result.error || 'Unknown error')
       if (this.state.phase === 'submitting') this.update({ phase: 'sent' })
@@ -283,6 +297,20 @@ export const LAUNCH_COMPOSER_STYLES = `
   overflow-wrap: anywhere;
 }
 
+.dsh-bsh-placement-item select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-m, 8px);
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+}
+
 .dsh-bsh-placement-note {
   margin: 0;
   font-size: 12px;
@@ -339,6 +367,109 @@ function confirmKeyForIntent(intent: LaunchProposal['intent']): LabelKey {
   return 'confirmStart'
 }
 
+interface EffectivePlacementSpace {
+  readonly mode: 'existing' | 'new'
+  readonly id: string
+  readonly name?: string
+  readonly folder?: string
+  readonly option?: PlacementSpaceOption
+}
+
+interface EffectivePlacementTab {
+  readonly mode: 'existing' | 'new'
+  readonly id: string
+  readonly name?: string
+}
+
+interface EffectivePlacement {
+  readonly space: EffectivePlacementSpace
+  readonly tab: EffectivePlacementTab
+}
+
+function newSpaceChoice(options: PlacementPreview['options']): EffectivePlacementSpace {
+  return {
+    mode: 'new',
+    id: options.newSpace.id,
+    ...(options.newSpace.name === undefined ? {} : { name: options.newSpace.name }),
+    ...(options.newSpace.folder === undefined ? {} : { folder: options.newSpace.folder }),
+  }
+}
+
+function newTabChoice(options: PlacementPreview['options']): EffectivePlacementTab {
+  return {
+    mode: 'new',
+    id: options.newTab.id,
+    ...(options.newTab.name === undefined ? {} : { name: options.newTab.name }),
+  }
+}
+
+function resolvePlacementChoice(
+  preview: PlacementPreview,
+  spaceChoice: string | null | undefined,
+  tabChoice: string | null | undefined,
+): EffectivePlacement {
+  const options = preview.options
+  const defaultSpaceOption = preview.space.mode === 'existing'
+    ? options.spaces.find(space => space.id === preview.space.id)
+    : undefined
+  let space: EffectivePlacementSpace
+  if (preview.space.mode === 'existing' && defaultSpaceOption !== undefined) {
+    const name = preview.space.name ?? defaultSpaceOption.name
+    const folder = preview.space.folder ?? defaultSpaceOption.folder
+    space = {
+      mode: 'existing',
+      id: defaultSpaceOption.id,
+      option: defaultSpaceOption,
+      ...(name === undefined ? {} : { name }),
+      ...(folder === undefined ? {} : { folder }),
+    }
+  } else {
+    space = newSpaceChoice(options)
+  }
+  if (spaceChoice === null) {
+    space = newSpaceChoice(options)
+  } else if (typeof spaceChoice === 'string') {
+    const option = options.spaces.find(item => item.id === spaceChoice)
+    if (option !== undefined) {
+      space = {
+        mode: 'existing',
+        id: option.id,
+        option,
+        ...(option.name === undefined ? {} : { name: option.name }),
+        ...(option.folder === undefined ? {} : { folder: option.folder }),
+      }
+    }
+  }
+  const fallbackNewTab = newTabChoice(options)
+  let tab: EffectivePlacementTab = fallbackNewTab
+  if (space.mode === 'existing' && space.option !== undefined) {
+    if (space.id === preview.space.id && preview.tab.mode === 'existing') {
+      const defaultTab = space.option.tabs.find(item => item.id === preview.tab.id)
+      if (defaultTab !== undefined) {
+        const name = defaultTab.name ?? preview.tab.name
+        tab = {
+          mode: 'existing',
+          id: defaultTab.id,
+          ...(name === undefined ? {} : { name }),
+        }
+      }
+    }
+    if (tabChoice === null) {
+      tab = fallbackNewTab
+    } else if (typeof tabChoice === 'string') {
+      const selected = space.option.tabs.find(item => item.id === tabChoice)
+      if (selected !== undefined) {
+        tab = {
+          mode: 'existing',
+          id: selected.id,
+          ...(selected.name === undefined ? {} : { name: selected.name }),
+        }
+      }
+    }
+  }
+  return { space, tab }
+}
+
 export type ServiceLaunchComposerProps = {
   readonly matched: PendingServiceLaunch
   readonly panel?: {
@@ -371,15 +502,21 @@ export function ServiceLaunchComposer({
   const error = state.error ? t('submitFailed', { error: state.error }) : undefined
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [placement, setPlacement] = useState<PlacementPreview | undefined>(undefined)
+  const [spaceMenuOpen, setSpaceMenuOpen] = useState(false)
+  const [tabMenuOpen, setTabMenuOpen] = useState(false)
 
   const nameId = useId()
   const hostFieldId = useId()
   const commandId = useId()
   const cwdId = useId()
+  const spaceFieldId = useId()
+  const tabFieldId = useId()
   const nameInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setHostMenuOpen(false)
+    setSpaceMenuOpen(false)
+    setTabMenuOpen(false)
     const input = nameInputRef.current
     if (!panel) input?.focus()
   }, [matched])
@@ -392,6 +529,20 @@ export function ServiceLaunchComposer({
   const trimmedCwd = cwd.trim() || '.'
   const selectedHostIdValue = selectedHost?.id
   const previewEnabled = !expired && !closing && phase !== 'sent' && selectedHost?.surfaceLabel !== undefined
+  const spaceChoice = state.placementChoice?.space
+  const tabChoice = state.placementChoice?.tab
+  const activePlacement = previewEnabled ? placement : undefined
+  const effectivePlacement = activePlacement === undefined
+    ? undefined
+    : resolvePlacementChoice(activePlacement, spaceChoice, tabChoice)
+  const placementSelection: PlacementSelection | undefined = effectivePlacement === undefined
+    ? undefined
+    : {
+        spaceMode: effectivePlacement.space.mode,
+        spaceId: effectivePlacement.space.id,
+        tabMode: effectivePlacement.tab.mode,
+        tabId: effectivePlacement.tab.id,
+      }
 
   const nameValid = isValidServiceName(trimmedName)
   const commandValid = trimmedCommand.length > 0
@@ -441,8 +592,38 @@ export function ServiceLaunchComposer({
     ? `${selectedHost.label} · ${t(availabilityLabelKey(selectedHost.availability))}`
     : t('hostSelect')
 
-  const handleConfirm = () => matched.decide('confirm', state)
+  const selectSpace = (value: string | null): void => {
+    matched.edit({ placementChoice: { space: value } })
+    setSpaceMenuOpen(false)
+    setTabMenuOpen(false)
+  }
+  const selectTab = (value: string | null): void => {
+    const spaceKey = effectivePlacement?.space.mode === 'existing' ? effectivePlacement.space.id : null
+    matched.edit({ placementChoice: { space: spaceKey, tab: value } })
+    setTabMenuOpen(false)
+  }
+
+  const handleConfirm = () => matched.decide('confirm', state, placementSelection)
   const handleCancel = () => matched.decide('cancel', state)
+
+  const newSpaceName = activePlacement?.options.newSpace.name ?? activePlacement?.options.newSpace.id ?? ''
+  const newTabName = activePlacement?.options.newTab.name ?? activePlacement?.options.newTab.id ?? ''
+  const spaceLabel = effectivePlacement === undefined
+    ? ''
+    : effectivePlacement.space.mode === 'existing'
+      ? t('placementExistingSpace', { name: effectivePlacement.space.name ?? effectivePlacement.space.id })
+      : t('placementNewSpace', { name: newSpaceName })
+  const tabLabel = effectivePlacement === undefined
+    ? ''
+    : effectivePlacement.tab.mode === 'existing'
+      ? t('placementExistingTab', { name: effectivePlacement.tab.name ?? effectivePlacement.tab.id })
+      : t('placementNewTab', { name: newTabName })
+  const spaceSelectValue = effectivePlacement?.space.mode === 'existing'
+    ? effectivePlacement.space.id
+    : NEW_SPACE_VALUE
+  const tabSelectValue = effectivePlacement?.tab.mode === 'existing'
+    ? effectivePlacement.tab.id
+    : NEW_TAB_VALUE
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -482,7 +663,7 @@ export function ServiceLaunchComposer({
           <label className="dsh-bsh-label" htmlFor={hostFieldId}>{t('fieldHost')}</label>
           {/* A menu portalled to document.body is inert outside a modal dialog. */}
           {panel ? <select id={hostFieldId} value={selectedHostId} disabled={submitting}
-            onChange={event => matched.edit({ selectedHostId: event.target.value })}>
+            onChange={event => matched.edit({ selectedHostId: event.target.value, placementChoice: undefined })}>
             {!selectedHost && <option value="" disabled>{t('hostSelect')}</option>}
             {proposal.candidates.map(candidate => <option key={candidate.id} value={candidate.id} disabled={!candidate.available}>
               {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
@@ -518,8 +699,10 @@ export function ServiceLaunchComposer({
                 disabledReason={!candidate.available ? t('hostUnavailableHint') : undefined}
                 onSelect={() => {
                   if (!candidate.available || submitting) return
-                  matched.edit({ selectedHostId: candidate.id })
+                  matched.edit({ selectedHostId: candidate.id, placementChoice: undefined })
                   setHostMenuOpen(false)
+                  setSpaceMenuOpen(false)
+                  setTabMenuOpen(false)
                 }}
               >
                 {`${candidate.label} · ${t(availabilityLabelKey(candidate.availability))}`}
@@ -561,36 +744,151 @@ export function ServiceLaunchComposer({
         </div>
       </div>
 
-      {placement !== undefined && (
+      {activePlacement !== undefined && effectivePlacement !== undefined && (
         <div className="dsh-bsh-placement" data-dsh-byo-service-placement="">
           <div className="dsh-bsh-placement-title">
-            {t('placementTitle', { surface: placement.surfaceLabel })}
+            {t('placementTitle', { surface: activePlacement.surfaceLabel })}
           </div>
-          <dl className="dsh-bsh-placement-list">
+          <div className="dsh-bsh-placement-list">
             <div className="dsh-bsh-placement-item">
-              <dt className="dsh-bsh-placement-term">{t('placementSpace')}</dt>
-              <dd className="dsh-bsh-placement-value">
-                {placement.space.mode === 'existing'
-                  ? t('placementExistingSpace', { name: placement.space.name ?? placement.space.id })
-                  : t('placementNewSpace', { name: placement.space.name ?? placement.space.id })}
-              </dd>
+              <label className="dsh-bsh-placement-term" htmlFor={spaceFieldId}>{t('placementSpace')}</label>
+              {panel ? (
+                <select
+                  id={spaceFieldId}
+                  data-placement-field="space"
+                  value={spaceSelectValue}
+                  disabled={submitting}
+                  onChange={event => selectSpace(event.target.value === NEW_SPACE_VALUE ? null : event.target.value)}
+                >
+                  {activePlacement.options.spaces.map(space => (
+                    <option key={space.id} value={space.id}>
+                      {t('placementExistingSpace', { name: space.name ?? space.id })}
+                    </option>
+                  ))}
+                  <option value={NEW_SPACE_VALUE}>{t('placementNewSpace', { name: newSpaceName })}</option>
+                </select>
+              ) : (
+                <Menu
+                  open={spaceMenuOpen}
+                  onClose={() => { setSpaceMenuOpen(false) }}
+                  portal
+                  autoFocus
+                  minWidthFromAnchor
+                  className="dsh-bsh-select-wrap"
+                  anchor={
+                    <Button
+                      id={spaceFieldId}
+                      data-placement-field="space"
+                      variant="outline"
+                      className="dsh-bsh-select"
+                      disabled={submitting}
+                      aria-haspopup="menu"
+                      aria-expanded={spaceMenuOpen}
+                      onClick={() => { setSpaceMenuOpen(prev => !prev); setTabMenuOpen(false) }}
+                    >
+                      <span className="dsh-bsh-select-label">{spaceLabel}</span>
+                      <IconChevronDownOutlineRegular size={12} className="dsh-bsh-chevron" aria-hidden="true" />
+                    </Button>
+                  }
+                >
+                  {activePlacement.options.spaces.map(space => (
+                    <MenuItemButton
+                      key={space.id}
+                      current={effectivePlacement.space.mode === 'existing' && effectivePlacement.space.id === space.id}
+                      disabled={submitting}
+                      onSelect={() => selectSpace(space.id)}
+                    >
+                      {t('placementExistingSpace', { name: space.name ?? space.id })}
+                    </MenuItemButton>
+                  ))}
+                  <MenuItemButton
+                    current={effectivePlacement.space.mode === 'new'}
+                    disabled={submitting}
+                    onSelect={() => selectSpace(null)}
+                  >
+                    {t('placementNewSpace', { name: newSpaceName })}
+                  </MenuItemButton>
+                </Menu>
+              )}
             </div>
             <div className="dsh-bsh-placement-item">
-              <dt className="dsh-bsh-placement-term">{t('placementTab')}</dt>
-              <dd className="dsh-bsh-placement-value">
-                {placement.tab.mode === 'existing'
-                  ? t('placementExistingTab', { name: placement.tab.name ?? placement.tab.id })
-                  : t('placementNewTab', { name: placement.tab.name ?? placement.tab.id })}
-              </dd>
+              {effectivePlacement.space.mode === 'existing' && effectivePlacement.space.option !== undefined ? (
+                <>
+                  <label className="dsh-bsh-placement-term" htmlFor={tabFieldId}>{t('placementTab')}</label>
+                  {panel ? (
+                    <select
+                      id={tabFieldId}
+                      data-placement-field="tab"
+                      value={tabSelectValue}
+                      disabled={submitting}
+                      onChange={event => selectTab(event.target.value === NEW_TAB_VALUE ? null : event.target.value)}
+                    >
+                      {effectivePlacement.space.option.tabs.map(tab => (
+                        <option key={tab.id} value={tab.id}>
+                          {t('placementExistingTab', { name: tab.name ?? tab.id })}
+                        </option>
+                      ))}
+                      <option value={NEW_TAB_VALUE}>{t('placementNewTab', { name: newTabName })}</option>
+                    </select>
+                  ) : (
+                    <Menu
+                      open={tabMenuOpen}
+                      onClose={() => { setTabMenuOpen(false) }}
+                      portal
+                      autoFocus
+                      minWidthFromAnchor
+                      className="dsh-bsh-select-wrap"
+                      anchor={
+                        <Button
+                          id={tabFieldId}
+                          data-placement-field="tab"
+                          variant="outline"
+                          className="dsh-bsh-select"
+                          disabled={submitting}
+                          aria-haspopup="menu"
+                          aria-expanded={tabMenuOpen}
+                          onClick={() => { setTabMenuOpen(prev => !prev); setSpaceMenuOpen(false) }}
+                        >
+                          <span className="dsh-bsh-select-label">{tabLabel}</span>
+                          <IconChevronDownOutlineRegular size={12} className="dsh-bsh-chevron" aria-hidden="true" />
+                        </Button>
+                      }
+                    >
+                      {effectivePlacement.space.option.tabs.map(tab => (
+                        <MenuItemButton
+                          key={tab.id}
+                          current={effectivePlacement.tab.mode === 'existing' && effectivePlacement.tab.id === tab.id}
+                          disabled={submitting}
+                          onSelect={() => selectTab(tab.id)}
+                        >
+                          {t('placementExistingTab', { name: tab.name ?? tab.id })}
+                        </MenuItemButton>
+                      ))}
+                      <MenuItemButton
+                        current={effectivePlacement.tab.mode === 'new'}
+                        disabled={submitting}
+                        onSelect={() => selectTab(null)}
+                      >
+                        {t('placementNewTab', { name: newTabName })}
+                      </MenuItemButton>
+                    </Menu>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="dsh-bsh-placement-term">{t('placementTab')}</span>
+                  <div className="dsh-bsh-placement-value">{tabLabel}</div>
+                </>
+              )}
             </div>
             <div className="dsh-bsh-placement-item">
-              <dt className="dsh-bsh-placement-term">{t('placementPane')}</dt>
-              <dd className="dsh-bsh-placement-value">{t('placementNewPane')}</dd>
+              <span className="dsh-bsh-placement-term">{t('placementPane')}</span>
+              <div className="dsh-bsh-placement-value">{t('placementNewPane')}</div>
             </div>
-          </dl>
-          {!placement.appAvailable && (
+          </div>
+          {!activePlacement.appAvailable && (
             <p className="dsh-bsh-placement-note">
-              {t('placementAppUnavailable', { surface: placement.surfaceLabel })}
+              {t('placementAppUnavailable', { surface: activePlacement.surfaceLabel })}
             </p>
           )}
         </div>

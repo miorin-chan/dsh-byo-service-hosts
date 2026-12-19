@@ -74,8 +74,20 @@ async function fixture(t, failed = false) {
     const body = JSON.parse(options.body)
     if (url.endsWith('/placement/preview')) {
       previews.push(body)
-      return Response.json({ preview: { surfaceLabel: 'herdr-app', appAvailable: true, space: { mode: 'existing', name: 'Studio' },
-        tab: { mode: 'new', name: body.name }, pane: { mode: 'new' } } })
+      return Response.json({ preview: {
+        hostId: body.hostId, surfaceLabel: 'herdr-app', appAvailable: true,
+        space: { id: 'sp-studio', name: 'Studio', mode: 'existing', folder: body.cwd },
+        tab: { id: 'tab-service', name: body.name, mode: 'new' },
+        pane: { mode: 'new' },
+        options: {
+          spaces: [
+            { id: 'sp-studio', name: 'Studio', folder: '/work/a', tabs: [{ id: 'tab-existing', name: 'Existing' }] },
+            { id: 'sp-other', name: 'Other', folder: '/work/b', tabs: [{ id: 'tab-other', name: 'Other tab' }] },
+          ],
+          newSpace: { id: 'dsh-new', name: 'a', folder: '/work/a' },
+          newTab: { id: 'tab-service', name: body.name },
+        },
+      } })
     }
     assert.ok(url.endsWith('/proposals/decide'))
     decisions.push(body)
@@ -144,9 +156,30 @@ test('drawer and hub share the edited proposal, including custom host preview, w
   assert.deepEqual(f.decisions, []); assert.equal(f.draft.selectionEnd, 2)
 })
 
+test('drawer placement selects let the user pick another space and an existing tab', async t => {
+  const f = await fixture(t)
+  await f.open('a')
+  await edit('select', 'custom')
+  await act(async () => delay(145))
+  assert.match(el('.dsh-bsh-placement').textContent, /Studio/)
+  await edit('select[data-placement-field="space"]', 'sp-other')
+  await edit('select[data-placement-field="tab"]', 'tab-other')
+  await act(async () => handlers.get('启动')(trusted))
+  assert.deepEqual(f.decisions, [{
+    proposalId: 'a',
+    action: 'confirm',
+    name: 'web',
+    hostId: 'custom',
+    command: 'npm run a',
+    cwd: '.',
+    placement: { spaceMode: 'existing', spaceId: 'sp-other', tabMode: 'existing', tabId: 'tab-other' },
+  }])
+})
+
 test('trusted decisions target the selected proposal only, failed edits retry and concurrent submissions lock both views', async t => {
   const f = await fixture(t)
   await f.open('a'); await edit(name, 'app'); await edit('select', 'custom'); await edit(command, 'cmd'); await edit(cwd, 'src')
+  await act(async () => delay(145))
   await click('[data-primary]'); assert.deepEqual(f.decisions, [])
   f.response.send = () => Response.json({ ok: false, error: 'retry me' })
   await act(async () => handlers.get('启动')(trusted))
@@ -156,7 +189,10 @@ test('trusted decisions target the selected proposal only, failed edits retry an
   const start = handlers.get('启动')
   await act(async () => { start(trusted); start(trusted) })
   assert.equal(f.decisions.length, 2)
-  assert.deepEqual(f.decisions[1], { proposalId: 'a', action: 'confirm', name: 'app', hostId: 'custom', command: 'cmd', cwd: 'src' })
+  assert.deepEqual(f.decisions[1], {
+    proposalId: 'a', action: 'confirm', name: 'app', hostId: 'custom', command: 'cmd', cwd: 'src',
+    placement: { spaceMode: 'existing', spaceId: 'sp-studio', tabMode: 'new', tabId: 'tab-service' },
+  })
   await escape(); await click('.diu-notice button'); assert.ok(el('[data-primary]').disabled)
   await act(async () => gate.resolve(Response.json({ ok: true })))
   assert.equal(el('dialog'), null)

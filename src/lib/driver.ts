@@ -17,9 +17,15 @@ import type {
   PresentationDiscoverSpec,
   ProbeSpec,
 } from './config.js'
-import type { DiscoveredEntry, HostAvailability, PlacementPreview } from './protocol.js'
+import type {
+  DiscoveredEntry,
+  HostAvailability,
+  PlacementPreview,
+  PlacementSelection,
+} from './protocol.js'
 import {
   canonicalizePath,
+  createLeaseNonce,
   defaultPm2Home,
   expandArgv,
   expandText,
@@ -226,21 +232,41 @@ function readFirstField(obj: Record<string, unknown>, paths: readonly string[] |
   return undefined
 }
 
+interface DiscoveredTab {
+  readonly id: string
+  readonly name?: string
+}
+
 interface DiscoveredContainer {
   readonly id: string
   readonly name?: string
   readonly folder: string
-  readonly tabs?: readonly unknown[]
+  readonly tabs: readonly DiscoveredTab[]
   readonly depth: number
 }
 
-function selectPresentationContainer(
+function parseDiscoveredTabs(
+  tabsValue: unknown,
+  spec: PresentationDiscoverSpec,
+): DiscoveredTab[] {
+  if (!Array.isArray(tabsValue) || spec.tabsPath === undefined || spec.tabIdFields === undefined) return []
+  const tabs: DiscoveredTab[] = []
+  for (const raw of tabsValue) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const obj = raw as Record<string, unknown>
+    const id = readFirstField(obj, spec.tabIdFields)
+    if (id === undefined) continue
+    const name = readFirstField(obj, spec.tabNameFields)
+    tabs.push({ id, ...(name === undefined ? {} : { name }) })
+  }
+  return tabs
+}
+
+function parseLocalContainers(
   containers: readonly unknown[],
   spec: PresentationDiscoverSpec,
-  cwd: string,
-): DiscoveredContainer | undefined {
-  const cwdCanon = canonicalizePath(cwd)
-  let best: DiscoveredContainer | undefined
+): DiscoveredContainer[] {
+  const parsed: DiscoveredContainer[] = []
   for (const raw of containers) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
     const obj = raw as Record<string, unknown>
@@ -249,37 +275,17 @@ function selectPresentationContainer(
     const folder = readFirstField(obj, spec.folderFields)
     if (id === undefined || folder === undefined) continue
     const folderCanon = canonicalizePath(folder)
-    if (!isWithinWorkspace(cwdCanon, folderCanon)) continue
-    if (best === undefined || folderCanon.length > best.depth) {
-      const name = readFirstField(obj, spec.nameFields)
-      const tabsValue = spec.tabsPath === undefined ? undefined : getDotPath(obj, spec.tabsPath)
-      best = {
-        id,
-        folder: folderCanon,
-        depth: folderCanon.length,
-        ...(name === undefined ? {} : { name }),
-        ...(Array.isArray(tabsValue) ? { tabs: tabsValue } : {}),
-      }
-    }
+    const name = readFirstField(obj, spec.nameFields)
+    const tabsValue = spec.tabsPath === undefined ? undefined : getDotPath(obj, spec.tabsPath)
+    parsed.push({
+      id,
+      folder: folderCanon,
+      depth: folderCanon.length,
+      tabs: parseDiscoveredTabs(tabsValue, spec),
+      ...(name === undefined ? {} : { name }),
+    })
   }
-  return best
-}
-
-function findExistingTab(
-  tabs: readonly unknown[] | undefined,
-  spec: PresentationDiscoverSpec,
-  leafId: string,
-): { readonly id: string; readonly name?: string } | undefined {
-  if (tabs === undefined || spec.tabsPath === undefined || spec.tabIdFields === undefined) return undefined
-  for (const raw of tabs) {
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
-    const obj = raw as Record<string, unknown>
-    const id = readFirstField(obj, spec.tabIdFields)
-    if (id !== leafId) continue
-    const name = readFirstField(obj, spec.tabNameFields)
-    return { id, ...(name === undefined ? {} : { name }) }
-  }
-  return undefined
+  return parsed
 }
 
 export async function resolvePresentationPreview(
@@ -292,7 +298,7 @@ export async function resolvePresentationPreview(
   const spec = profile.presentation
   if (spec === undefined) return undefined
   let available = false
-  let matched: DiscoveredContainer | undefined
+  let localContainers: DiscoveredContainer[] = []
   try {
     const result = await runner.run({
       argv: expandArgv(spec.discover.argv, vars),
@@ -305,25 +311,37 @@ export async function resolvePresentationPreview(
       const containers = getDotPath(parsed, spec.discover.containersPath)
       if (Array.isArray(containers)) {
         available = true
-        matched = selectPresentationContainer(containers, spec.discover, vars.cwd ?? cwd)
+        localContainers = parseLocalContainers(containers, spec.discover)
       }
     }
   } catch {
     // The host app is closed or unreachable: place the terminal in a fresh container.
   }
   const folder = canonicalizePath(vars.cwd ?? cwd)
-  const containerId = matched?.id ?? expandText(spec.newContainerId, vars)
+  let matched: DiscoveredContainer | undefined
+  for (const container of localContainers) {
+    if (!isWithinWorkspace(folder, container.folder)) continue
+    if (matched === undefined || container.depth > matched.depth) matched = container
+  }
+  const newContainerId = expandText(spec.newContainerId, vars)
+  const containerId = matched?.id ?? newContainerId
   const leafVars: TemplateVars = { ...vars, container: containerId }
   const leafId = expandText(spec.leafId, leafVars)
   const tabName = expandText(spec.leafName ?? '{{title}}', { ...leafVars, leaf: leafId })
-  const existingTab = matched === undefined ? undefined : findExistingTab(matched.tabs, spec.discover, leafId)
+  const existingTab = matched?.tabs.find(tab => tab.id === leafId)
+  const newSpace = {
+    id: newContainerId,
+    name: basename(folder) || folder,
+    folder,
+  }
+  const newTab = { id: leafId, name: tabName }
   return {
     hostId: profile.id,
     surfaceLabel: spec.surfaceLabel ?? profile.label,
     appAvailable: available,
     space: {
       id: containerId,
-      name: matched?.name ?? (basename(folder) || folder),
+      name: matched?.name ?? newSpace.name,
       mode: matched === undefined ? 'new' : 'existing',
       folder: matched?.folder ?? folder,
     },
@@ -334,6 +352,79 @@ export async function resolvePresentationPreview(
           ...(existingTab.name === undefined ? {} : { name: existingTab.name }),
           mode: 'existing',
         },
+    pane: { mode: 'new' },
+    options: {
+      spaces: available
+        ? localContainers.map(container => ({
+            id: container.id,
+            ...(container.name === undefined ? {} : { name: container.name }),
+            folder: container.folder,
+            tabs: container.tabs.map(tab => ({
+              id: tab.id,
+              ...(tab.name === undefined ? {} : { name: tab.name }),
+            })),
+          }))
+        : [],
+      newSpace,
+      newTab,
+    },
+  }
+}
+
+export function applyPlacementSelection(
+  preview: PlacementPreview,
+  selection: PlacementSelection,
+): PlacementPreview {
+  if (selection.spaceMode === 'existing') {
+    const space = preview.options.spaces.find(item => item.id === selection.spaceId)
+    if (space === undefined) {
+      throw new Error(`selected space "${selection.spaceId}" is no longer available`)
+    }
+    const selectedSpace = {
+      id: space.id,
+      ...(space.name === undefined ? {} : { name: space.name }),
+      mode: 'existing' as const,
+      ...(space.folder === undefined ? {} : { folder: space.folder }),
+    }
+    if (selection.tabMode === 'existing') {
+      const tab = space.tabs.find(item => item.id === selection.tabId)
+      if (tab === undefined) {
+        throw new Error(`selected tab "${selection.tabId}" is no longer in space "${space.name ?? space.id}"`)
+      }
+      return {
+        ...preview,
+        space: selectedSpace,
+        tab: {
+          id: tab.id,
+          ...(tab.name === undefined ? {} : { name: tab.name }),
+          mode: 'existing',
+        },
+        pane: { mode: 'new' },
+      }
+    }
+    let newTab = preview.options.newTab
+    if (space.tabs.some(item => item.id === newTab.id)) {
+      newTab = { ...newTab, id: `${newTab.id}-${createLeaseNonce().slice(0, 6)}` }
+    }
+    return {
+      ...preview,
+      space: selectedSpace,
+      tab: { ...newTab, mode: 'new' },
+      pane: { mode: 'new' },
+    }
+  }
+  if (selection.tabMode === 'existing') {
+    throw new Error('cannot choose an existing tab in a new space')
+  }
+  return {
+    ...preview,
+    space: {
+      id: preview.options.newSpace.id,
+      ...(preview.options.newSpace.name === undefined ? {} : { name: preview.options.newSpace.name }),
+      mode: 'new',
+      ...(preview.options.newSpace.folder === undefined ? {} : { folder: preview.options.newSpace.folder }),
+    },
+    tab: { ...preview.options.newTab, mode: 'new' },
     pane: { mode: 'new' },
   }
 }
@@ -467,7 +558,11 @@ export async function spawnService(
   profile: HostProfile,
   vars: TemplateVars,
   cwd: string,
-  options: { readonly cleanupExisting?: boolean; readonly signal?: AbortSignal } = {},
+  options: {
+    readonly cleanupExisting?: boolean
+    readonly signal?: AbortSignal
+    readonly placement?: PlacementSelection
+  } = {},
 ): Promise<{ readonly handle: string }> {
   if (options.cleanupExisting && profile.cleanupBeforeSpawn && vars.id !== undefined) {
     try {
@@ -477,7 +572,10 @@ export async function spawnService(
     }
   }
 
-  const presentation = await resolvePresentationPreview(runner, profile, vars, cwd, options.signal)
+  const preview = await resolvePresentationPreview(runner, profile, vars, cwd, options.signal)
+  const presentation = preview !== undefined && options.placement !== undefined
+    ? applyPlacementSelection(preview, options.placement)
+    : preview
   const spawnVars: TemplateVars = presentation === undefined
     ? vars
     : { ...vars, container: presentation.space.id, leaf: presentation.tab.id }
@@ -526,7 +624,7 @@ export async function spawnService(
       throw new Error(`afterSpawn step failed on ${profile.label}: ${failureDetail(result)}`)
     }
   }
-  if (presentation?.appAvailable === true && profile.presentation?.name !== undefined) {
+  if (presentation?.appAvailable === true && presentation.tab.mode === 'new' && profile.presentation?.name !== undefined) {
     const result = await runStep(runner, profile.presentation.name, fullVars, cwd, options.signal)
     if ((result.exitCode !== 0 || result.timedOut) && !profile.presentation.name.ignoreFailure) {
       try {

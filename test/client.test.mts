@@ -330,8 +330,18 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       surfaceLabel: 'herdr-app',
       appAvailable: true,
       space: { id: 'sp-ws', name: 'repo', mode: 'existing' as const, folder: '/tmp/ws' },
-      tab: { id: 'dsh-web', name: 'repo:web', mode: 'existing' as const },
+      tab: { id: 'tab-existing', name: 'repo:web', mode: 'existing' as const },
       pane: { mode: 'new' as const },
+      options: {
+        spaces: [{
+          id: 'sp-ws',
+          name: 'repo',
+          folder: '/tmp/ws',
+          tabs: [{ id: 'tab-existing', name: 'repo:web' }],
+        }],
+        newSpace: { id: 'dsh-new-space', name: 'ws', folder: '/tmp/ws' },
+        newTab: { id: 'dsh-web', name: 'repo:web' },
+      },
     }
     const pending = new plugin.PendingServiceLaunch(proposal, async () => ({ ok: true }))
     let renderer!: TestRenderer.ReactTestRenderer
@@ -348,6 +358,11 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
               appAvailable: false,
               space: { id: 'dsh-other', name: 'other', mode: 'new' as const, folder: '/tmp/other' },
               tab: { id: 'dsh-other-api', name: 'other:api', mode: 'new' as const },
+              options: {
+                spaces: [],
+                newSpace: { id: 'dsh-other', name: 'other', folder: '/tmp/other' },
+                newTab: { id: 'dsh-other-api', name: 'other:api' },
+              },
             }
           },
         }),
@@ -382,6 +397,92 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     assert.match(refreshed, /placementNewSpace:\{"name":"other"\}/)
     assert.match(refreshed, /placementNewTab:\{"name":"other:api"\}/)
     assert.match(refreshed, /placementAppUnavailable:\{"surface":"herdr-app"\}/)
+    await act(async () => { renderer.unmount() })
+  })
+
+  test('ServiceLaunchComposer lets the user choose the target space and tab and submits that placement', async () => {
+    const base = sampleProposal()
+    const proposal = {
+      ...base,
+      proposalId: 'p-place',
+      recommendedHostId: 'herdr-core',
+      candidates: base.candidates.map(candidate => candidate.id === 'herdr-core'
+        ? {
+            ...candidate,
+            availability: 'active' as const,
+            available: true,
+            unavailableReason: undefined,
+            surfaceLabel: 'herdr-app',
+            recommended: true,
+          }
+        : { ...candidate, recommended: false }),
+    }
+    const preview = {
+      hostId: 'herdr-core',
+      surfaceLabel: 'herdr-app',
+      appAvailable: true,
+      space: { id: 'sp-ws', name: 'repo', mode: 'existing' as const, folder: '/tmp/ws' },
+      tab: { id: 'tab-main', name: 'repo:web', mode: 'existing' as const },
+      pane: { mode: 'new' as const },
+      options: {
+        spaces: [
+          {
+            id: 'sp-ws',
+            name: 'repo',
+            folder: '/tmp/ws',
+            tabs: [{ id: 'tab-main', name: 'repo:web' }, { id: 'tab-logs', name: 'logs' }],
+          },
+          {
+            id: 'sp-other',
+            name: 'other',
+            folder: '/tmp/other',
+            tabs: [{ id: 'tab-other', name: 'other:api' }],
+          },
+        ],
+        newSpace: { id: 'dsh-new-space', name: 'ws', folder: '/tmp/ws' },
+        newTab: { id: 'tab-new', name: 'repo:api' },
+      },
+    }
+    const submitted: LaunchDecision[] = []
+    const pending = new plugin.PendingServiceLaunch(proposal, async decision => {
+      submitted.push(decision)
+      return { ok: true }
+    })
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, {
+          matched: pending,
+          t: tStub,
+          requestPlacementPreview: async () => preview,
+        }),
+      )
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const findItem = (label: string) => renderer.root.find(node =>
+      node.type === 'button'
+      && node.props.role === 'menuitem'
+      && String(node.props['data-menu-item']) === label)
+    await act(async () => { findItem('placementExistingTab:{"name":"logs"}').props.onClick() })
+    await act(async () => { findItem('placementExistingSpace:{"name":"other"}').props.onClick() })
+    await act(async () => { findItem('placementExistingTab:{"name":"other:api"}').props.onClick() })
+
+    const launchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
+    await act(async () => { launchBtn.props.onClick() })
+    assert.deepEqual(submitted, [{
+      proposalId: 'p-place',
+      action: 'confirm',
+      name: 'web',
+      hostId: 'herdr-core',
+      command: 'pnpm dev',
+      cwd: '.',
+      placement: {
+        spaceMode: 'existing',
+        spaceId: 'sp-other',
+        tabMode: 'existing',
+        tabId: 'tab-other',
+      },
+    }])
     await act(async () => { renderer.unmount() })
   })
 

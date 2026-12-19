@@ -143,5 +143,46 @@ describe('LaunchProposalBroker', () => {
     assert.throws(() => parseDecisionPayload(null), /JSON object/)
     assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'nope' }), /confirm.*cancel/)
     assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'confirm', name: 'web', hostId: 'tmux', command: '   ' }), /command/)
+    assert.throws(
+      () => parseDecisionPayload({
+        proposalId: 'p1',
+        action: 'confirm',
+        name: 'web',
+        hostId: 'tmux',
+        command: 'npm dev',
+        placement: { spaceMode: 'existing', spaceId: 'sp-1', tabMode: 'nope', tabId: 'tab-1' },
+      }),
+      /tabMode/,
+    )
+    assert.throws(
+      () => parseDecisionPayload({
+        proposalId: 'p1',
+        action: 'confirm',
+        name: 'web',
+        hostId: 'tmux',
+        command: 'npm dev',
+        placement: { spaceMode: 'existing', spaceId: ' ', tabMode: 'new', tabId: 'tab-1' },
+      }),
+      /spaceId/,
+    )
+    assert.deepEqual(
+      parseDecisionPayload({
+        proposalId: 'p1',
+        action: 'confirm',
+        name: 'web',
+        hostId: 'herdr-core',
+        command: 'npm dev',
+        placement: { spaceMode: 'existing', spaceId: 'sp-1', tabMode: 'new', tabId: 'tab-1' },
+      }),
+      {
+        proposalId: 'p1',
+        action: 'confirm',
+        name: 'web',
+        hostId: 'herdr-core',
+        command: 'npm dev',
+        cwd: '.',
+        placement: { spaceMode: 'existing', spaceId: 'sp-1', tabMode: 'new', tabId: 'tab-1' },
+      },
+    )
   })
 })

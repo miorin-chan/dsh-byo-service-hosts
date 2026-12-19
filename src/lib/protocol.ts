@@ -73,6 +73,7 @@ export type LaunchDecision =
       readonly hostId: string
       readonly command: string
       readonly cwd: string
+      readonly placement?: PlacementSelection
     }
   | {
       readonly proposalId: string
@@ -107,6 +108,32 @@ export interface PlacementLocation {
   readonly mode: 'existing' | 'new'
 }
 
+export interface PlacementTabOption {
+  readonly id: string
+  readonly name?: string
+}
+
+export interface PlacementSpaceOption {
+  readonly id: string
+  readonly name?: string
+  readonly folder?: string
+  readonly tabs: readonly PlacementTabOption[]
+}
+
+export interface PlacementPreviewOptions {
+  /** Existing local spaces reachable in the host app. Empty when the app is unavailable. */
+  readonly spaces: readonly PlacementSpaceOption[]
+  readonly newSpace: {
+    readonly id: string
+    readonly name?: string
+    readonly folder?: string
+  }
+  readonly newTab: {
+    readonly id: string
+    readonly name?: string
+  }
+}
+
 export interface PlacementPreview {
   readonly hostId: string
   readonly surfaceLabel: string
@@ -114,6 +141,14 @@ export interface PlacementPreview {
   readonly space: PlacementLocation & { readonly folder?: string }
   readonly tab: PlacementLocation
   readonly pane: { readonly mode: 'new' }
+  readonly options: PlacementPreviewOptions
+}
+
+export interface PlacementSelection {
+  readonly spaceMode: 'existing' | 'new'
+  readonly spaceId: string
+  readonly tabMode: 'existing' | 'new'
+  readonly tabId: string
 }
 
 export interface PlacementPreviewRequest {
