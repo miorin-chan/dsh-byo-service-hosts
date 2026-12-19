@@ -7,61 +7,98 @@
 
 import type { HostProfile } from './config.js'
 
+/**
+ * `hc` (the current herdr-core CLI) auto-starts its core on any API command,
+ * so an activity probe cannot call it without waking a cold core. Check the
+ * core's Unix socket directly instead, mirroring hc's own resolution order.
+ */
+const HC_SOCKET_CHECK = [
+  's="${HC_SESSION:-default}"',
+  'if [ -n "${HC_SOCKET:-}" ]; then',
+  '  p="$HC_SOCKET"',
+  'elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then',
+  '  p="$XDG_RUNTIME_DIR/herdr-core/$s.sock"',
+  'else',
+  '  p="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/$s/$s.sock"',
+  'fi',
+  '[ -S "$p" ]',
+].join('\n')
+
 export const HERDR_PRESET: HostProfile = {
   id: 'herdr',
   label: 'Herdr',
-  formSummary: 'Persistent terminal pane · shell',
+  formSummary: 'Persistent terminal · exec',
   enabled: true,
-  cli: 'herdr',
-  launchMode: 'shell',
-  exitSentinel: true,
+  cli: 'hc',
+  launchMode: 'exec',
+  exitSentinel: false,
   cleanupBeforeSpawn: false,
   availabilityProbe: {
-    argv: ['herdr', 'status', 'server'],
+    argv: ['hc', '--version'],
     timeoutMs: 3_000,
   },
+  activityProbe: {
+    kind: 'command',
+    probe: {
+      argv: ['/bin/sh', '-c', HC_SOCKET_CHECK],
+      timeoutMs: 3_000,
+    },
+  },
   discover: {
-    argv: ['herdr', 'pane', 'list'],
+    argv: ['hc', 'ls', '--json'],
     timeoutMs: 3_000,
     parser: {
       format: 'json',
+      itemsPath: 'terminals',
       fields: {
-        handle: ['pane_id', 'id'],
-        label: ['label', 'title'],
-        container: ['workspace_id', 'workspace', 'tab_id'],
-        cwd: ['foreground_cwd', 'cwd'],
-        command: ['argv', 'command', 'agent'],
-        status: ['agent_status', 'status'],
+        handle: ['address'],
+        label: ['name', 'where'],
+        container: ['where'],
+        cwd: ['cwd'],
+        command: ['agent'],
+        status: ['state'],
       },
     },
   },
   spawn: {
-    argv: ['herdr', 'tab', 'create', '--cwd', '{{cwd}}', '--label', '{{title}}', '--no-focus'],
+    argv: [
+      'hc',
+      'run',
+      '--bg',
+      '--json',
+      '--cwd',
+      '{{cwd}}',
+      '--no-parent',
+      '--no-notify',
+      '--',
+      '{{shell}}',
+      '-lc',
+      '{{command}}',
+    ],
     capture: {
-      regex: '"pane_id"\\s*:\\s*"([^"]+)"',
+      regex: '"address"\\s*:\\s*"([^"]+)"',
       group: 1,
     },
   },
-  afterSpawn: [
-    { argv: ['herdr', 'pane', 'run', '{{handle}}', '{{wrappedCommand}}'] },
-  ],
+  afterSpawn: [],
   probe: {
-    argv: ['herdr', 'pane', 'get', '{{handle}}'],
+    argv: ['hc', 'get', '{{handle}}', '--json'],
+    stdoutRegex: '"state"\\s*:\\s*"live"',
     timeoutMs: 3_000,
   },
   logs: {
-    argv: ['herdr', 'pane', 'read', '{{handle}}', '--source', 'recent-unwrapped', '--lines', '{{lines}}'],
+    argv: ['hc', 'read', '{{handle}}', '--lines', '{{lines}}'],
     timeoutMs: 5_000,
   },
   stop: {
-    argv: ['herdr', 'pane', 'close', '{{handle}}'],
+    argv: ['hc', 'kill', '{{handle}}', '--json'],
     timeoutMs: 5_000,
   },
   send: {
-    argv: ['herdr', 'pane', 'send-text', '{{handle}}', '{{input}}'],
+    argv: ['hc', 'send', '--json', '--', '{{handle}}', '{{input}}'],
     timeoutMs: 5_000,
   },
-  locationHint: 'herdr · pane {{handle}} (tab "{{title}}")',
+  locationHint: 'herdr · terminal {{handle}} (hc attach {{handle}})',
 }
 
 export const WEZTERM_PRESET: HostProfile = {

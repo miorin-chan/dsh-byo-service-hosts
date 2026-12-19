@@ -107,6 +107,37 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       assert.equal(res.availability, 'unavailable')
       assert.match(res.reason ?? '', /no mux socket/)
     }
+
+    // 6. herdr uses the hc CLI; --version must never wake a cold core, while
+    //    the core socket distinguishes ready from active without invoking hc.
+    {
+      const { runner, calls } = mockRunner({
+        executables: { hc: '/Users/me/.local/bin/hc' },
+        onRun(argv) {
+          if (argv[0] === 'hc' && argv[1] === '--version') return { exitCode: 0, stdout: 'hc 0.1.23\n', stderr: '' }
+          if (argv[0] === '/bin/sh') return { exitCode: 1, stdout: '', stderr: '' }
+          return { exitCode: 1, stdout: '', stderr: '' }
+        },
+      })
+      const res = await probeHostAvailability(runner, HERDR_PRESET)
+      assert.equal(res.availability, 'ready')
+      assert.deepEqual(calls[0], ['hc', '--version'])
+      assert.equal(calls.some(argv => argv[1] === 'server'), false, 'availability probe must not start the core')
+
+      const { runner: activeRunner, calls: activeCalls } = mockRunner({
+        executables: { hc: '/Users/me/.local/bin/hc' },
+        onRun(argv) {
+          if (argv[0] === 'hc' && argv[1] === '--version') return { exitCode: 0, stdout: 'hc 0.1.23\n', stderr: '' }
+          if (argv[0] === '/bin/sh') return { exitCode: 0, stdout: '', stderr: '' }
+          return { exitCode: 1, stdout: '', stderr: '' }
+        },
+      })
+      const active = await probeHostAvailability(activeRunner, HERDR_PRESET)
+      assert.equal(active.availability, 'active')
+      assert.deepEqual(activeCalls[0], ['hc', '--version'])
+      assert.equal(activeCalls[1]?.[0], '/bin/sh')
+      assert.match(activeCalls[1]?.[2] ?? '', /herdr-core/)
+    }
   })
 
   test('discoverEntries skips non-active hosts and parses TSV/JSON outputs across presets', async () => {
@@ -131,24 +162,37 @@ describe('driver availability probing, discovery, and lifecycle', () => {
       'herdr',
       HERDR_PRESET.discover!,
       JSON.stringify({
-        workspaces: [{
-          id: 'ws-1',
-          tabs: [{
-            panes: [{
-              pane_id: 'pane-9',
-              label: 'vite',
-              workspace_id: 'ws-1',
-              foreground_cwd: '/tmp/ws',
-              argv: ['pnpm', 'dev'],
-              status: 'running',
-            }],
-          }],
-        }],
+        hidden_finished: 2,
+        terminals: [
+          {
+            address: 't3v',
+            agent: 'zsh',
+            cwd: '/tmp/dsh-hc-ws',
+            state: 'live',
+            turn: 0,
+            name: 'dsh-web',
+            where: 'repo / 1',
+          },
+          {
+            address: 't2q',
+            agent: 'node',
+            cwd: '/tmp/dsh-hc-ws',
+            state: 'live',
+            turn: 0,
+            where: 'other / 1',
+          },
+        ],
       }),
     )
-    assert.equal(herdrParsed.length, 1)
-    assert.equal(herdrParsed[0]?.handle, 'pane-9')
-    assert.equal(herdrParsed[0]?.command, 'pnpm dev')
+    assert.equal(herdrParsed.length, 2)
+    assert.equal(herdrParsed[0]?.handle, 't3v')
+    assert.equal(herdrParsed[0]?.label, 'dsh-web')
+    assert.equal(herdrParsed[0]?.container, 'repo / 1')
+    assert.equal(herdrParsed[0]?.cwd, '/tmp/dsh-hc-ws')
+    assert.equal(herdrParsed[0]?.command, 'zsh')
+    assert.equal(herdrParsed[0]?.status, 'live')
+    assert.equal(herdrParsed[1]?.handle, 't2q')
+    assert.equal(herdrParsed[1]?.label, 'other / 1')
 
     const pm2Parsed = parseDiscoverOutput(
       'pm2',
@@ -163,21 +207,52 @@ describe('driver availability probing, discovery, and lifecycle', () => {
     assert.equal(pm2Parsed[0]?.status, 'online')
   })
 
-  test('spawnService captures handle, runs afterSpawn, and rolls back slot if afterSpawn fails', async () => {
+  test('spawnService captures the hc terminal address and rolls back tmux slots when afterSpawn fails', async () => {
+    const { runner: hcRunner, calls: hcCalls } = mockRunner({
+      onRun(argv) {
+        if (argv[0] === 'hc' && argv[1] === 'run') {
+          return { exitCode: 0, stdout: '{"address":"t3v","agent":"sh","state":"live"}\n', stderr: '' }
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
+      },
+    })
+    const hcSpawn = await spawnService(hcRunner, HERDR_PRESET, {
+      id: 'dsh-x-web',
+      name: 'web',
+      title: 'repo:web',
+      cwd: '/tmp',
+      shell: '/bin/zsh',
+      command: 'pnpm dev',
+      wrappedCommand: 'pnpm dev',
+    }, '/tmp')
+    assert.deepEqual(hcSpawn, { handle: 't3v' })
+    assert.equal(hcCalls.length, 1)
+    assert.deepEqual(hcCalls[0], [
+      'hc',
+      'run',
+      '--bg',
+      '--json',
+      '--cwd',
+      '/tmp',
+      '--no-parent',
+      '--no-notify',
+      '--',
+      '/bin/zsh',
+      '-lc',
+      'pnpm dev',
+    ])
+
     const { runner, calls } = mockRunner({
       onRun(argv) {
-        if (argv[1] === 'tab' && argv[2] === 'create') {
-          return { exitCode: 0, stdout: '{"pane_id":"pane-42"}', stderr: '' }
-        }
-        if (argv[1] === 'pane' && argv[2] === 'run') {
-          return { exitCode: 1, stdout: '', stderr: 'pane run failed' }
-        }
+        if (argv[1] === 'new-session') return { exitCode: 0, stdout: '', stderr: '' }
+        if (argv[1] === 'set-option') return { exitCode: 0, stdout: '', stderr: '' }
+        if (argv[1] === 'respawn-pane') return { exitCode: 1, stdout: '', stderr: 'respawn failed' }
         return { exitCode: 0, stdout: '', stderr: '' }
       },
     })
 
     await assert.rejects(
-      () => spawnService(runner, HERDR_PRESET, {
+      () => spawnService(runner, TMUX_PRESET, {
         id: 'dsh-x-web',
         name: 'web',
         title: 'repo:web',
@@ -186,24 +261,63 @@ describe('driver availability probing, discovery, and lifecycle', () => {
         command: 'pnpm dev',
         wrappedCommand: 'pnpm dev',
       }, '/tmp'),
-      /afterSpawn step failed on Herdr/,
+      /afterSpawn step failed on tmux/,
     )
-    assert.deepEqual(calls[2], ['herdr', 'pane', 'close', 'pane-42'])
+    assert.deepEqual(calls[3], ['tmux', 'kill-session', '-t', 'dsh-x-web'])
   })
 
-  test('probeService handles shell exit sentinel and exec stdoutRegex; sendServiceInput rejects PM2', async () => {
+  test('probeService distinguishes live and finished hc terminals, keeps shell sentinel support, and sends input via hc', async () => {
     const nonce = '0123456789abcdef'
-    const { runner: herdrRunner } = mockRunner({
+    let hcState: 'live' | 'finished' = 'live'
+    const { runner: hcRunner, calls: hcCalls } = mockRunner({
       onRun(argv) {
-        if (argv[2] === 'get') return { exitCode: 0, stdout: '{"pane_id":"p1"}', stderr: '' }
-        if (argv[2] === 'read') return { exitCode: 0, stdout: `boom\n[dsh-exit:${nonce}:7]\n`, stderr: '' }
-        return { exitCode: 0, stdout: '', stderr: '' }
+        if (argv[0] === 'hc' && argv[1] === 'get') {
+          return { exitCode: 0, stdout: JSON.stringify({ address: 'p1', state: hcState }), stderr: '' }
+        }
+        if (argv[0] === 'hc' && argv[1] === 'read') {
+          return { exitCode: 0, stdout: 'line1\nline2\nline3\n', stderr: '' }
+        }
+        if (argv[0] === 'hc' && argv[1] === 'send') {
+          return { exitCode: 0, stdout: '{"started":null,"status":null,"turn":0}', stderr: '' }
+        }
+        if (argv[0] === 'hc' && argv[1] === 'kill') {
+          return { exitCode: 0, stdout: '{"address":"p1","state":"finished"}', stderr: '' }
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
       },
     })
-    const herdrProbe = await probeService(herdrRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', nonce)
-    assert.deepEqual(herdrProbe, { alive: false, exitCode: 7 })
-    const cleanLogs = await readServiceLogs(herdrRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', 10)
-    assert.equal(cleanLogs, 'boom')
+    assert.deepEqual(await probeService(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: true })
+    assert.equal(
+      await readServiceLogs(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', 2),
+      'line2\nline3',
+    )
+    hcState = 'finished'
+    assert.deepEqual(await probeService(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', nonce), { alive: false })
+    await sendServiceInput(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp', 'r')
+    assert.deepEqual(hcCalls.at(-1), ['hc', 'send', '--json', '--', 'p1', 'r'])
+    await stopServiceSlot(hcRunner, HERDR_PRESET, { handle: 'p1' }, '/tmp')
+    assert.deepEqual(hcCalls.at(-1), ['hc', 'kill', 'p1', '--json'])
+
+    const shellPreset = {
+      ...TMUX_PRESET,
+      launchMode: 'shell' as const,
+      exitSentinel: true,
+      cleanupBeforeSpawn: false,
+      probe: { argv: ['shell-probe'] },
+      logs: { argv: ['shell-logs'] },
+    }
+    const { runner: shellRunner } = mockRunner({
+      onRun(argv) {
+        if (argv[0] === 'shell-probe') return { exitCode: 0, stdout: 'ok', stderr: '' }
+        if (argv[0] === 'shell-logs') return { exitCode: 0, stdout: `boom\n[dsh-exit:${nonce}:7]\n`, stderr: '' }
+        return { exitCode: 1, stdout: '', stderr: '' }
+      },
+    })
+    assert.deepEqual(
+      await probeService(shellRunner, shellPreset, { handle: 'p1' }, '/tmp', nonce),
+      { alive: false, exitCode: 7 },
+    )
+    assert.equal(await readServiceLogs(shellRunner, shellPreset, { handle: 'p1' }, '/tmp', 10), 'boom')
 
     const { runner: pm2Runner } = mockRunner({
       onRun: () => ({ exitCode: 0, stdout: '0\n', stderr: '' }),

@@ -84,7 +84,7 @@ export interface HostProfile {
   readonly availabilityProbe: ProbeSpec
   /**
    * 可选活跃态检查：仅在 `availabilityProbe` 通过后执行，用于区分 `'active'`（当前已有活跃守护/会话）与 `'ready'`（冷待命按需自启）。
-   * 未声明此字段的宿主在 `availabilityProbe` 通过后直接判为 `'active'`（如 `herdr`、`wezterm`）。
+   * 未声明此字段的宿主在 `availabilityProbe` 通过后直接判为 `'active'`（如 `wezterm`）。
    */
   readonly activityProbe?: ActivityProbeSpec
   /** 可选只读活跃现场列举原语（仅在 `availability === 'active'` 时执行），支持 `tsv` 或 `json` 声明式解析。 */
@@ -213,7 +213,7 @@ export interface WorkspaceRecord {
 | --- | --- |
 | `{{id}}` | 确定性槽位标识 `dsh-<workspaceSlug>-<hash6>-<name>`；清洗为 `[a-z0-9-]`，消除 `.`、`:`、空白等特殊字符，规避 `tmux -t` 将 `:` 与 `.` 解析为 `session:window.pane` 的歧义。 |
 | `{{name}}` | 语义化服务短名，校验正则 `/^[a-z][a-z0-9-]{0,31}$/`。 |
-| `{{title}}` | 面向人类界面的短标题 `<workspaceBase>:<name>`（用于 `herdr` / `wezterm` 标签页命名）。 |
+| `{{title}}` | 面向人类界面的短标题 `<workspaceBase>:<name>`（用于 `wezterm` 标签页命名）。 |
 | `{{cwd}}` | 经校验落在工作区根内的绝对工作目录路径。 |
 | `{{shell}}` | 用户登录 shell 可执行路径（`process.env.SHELL` 优先，缺省回退 `/bin/sh`）。 |
 | `{{command}}` | 用户最终确认（或 `auto` 采纳）的启动命令文本。 |
@@ -224,7 +224,7 @@ export interface WorkspaceRecord {
 
 ### `shell` 模式的跨 Shell 退出哨兵
 
-在 `herdr` 等持久交互窗格宿主中，命令通过向已打开的交互 shell 窗格投递文本执行；
+在自定义的持久交互 shell 宿主中，命令通过向已打开的交互 shell 窗格投递文本执行；
 一旦服务报错退回提示符，窗格本身依然存活。
 为避免脆弱的提示符正则猜测并兼容 `zsh`、`bash`、`sh` 与 `fish`，
 当 `launchMode === 'shell'` 且 `exitSentinel === true` 时，引擎将 `{{wrappedCommand}}` 封装为：
@@ -244,23 +244,26 @@ export interface WorkspaceRecord {
 
 以下四套预设均使用同一 `HostProfile` 数据结构，驱动层不包含按 `profile.id` 分支的硬编码逻辑：
 
-### 1. `herdr`（Agent 原生持久终端工作区）
+### 1. `herdr`（当前 herdr-core CLI `hc` 的持久终端工作区）
 
-- `cli`: `'herdr'` · `formSummary`: `'持久终端窗格 · shell'` · `launchMode`: `'shell'` · `exitSentinel`:
-  `true` · `cleanupBeforeSpawn`: `false`
-- `availabilityProbe`: `{ argv: ['herdr', 'status', 'server'] }`（主动只读查询后台服务状态，不拉起 TUI；
-  通过即 `'active'`）
-- `activityProbe`: 省略（通过 `availabilityProbe` 即判定 `'active'`）
+- `cli`: `'hc'` · `formSummary`: `'持久终端 · exec'` · `launchMode`: `'exec'` · `exitSentinel`:
+  `false` · `cleanupBeforeSpawn`: `false`
+- `availabilityProbe`: `{ argv: ['hc', '--version'] }`（只验证 CLI 可用；任何 `hc` API 命令都会按需启动 cold core，
+  因此不在探测中调用）
+- `activityProbe`: `{ kind: 'command', probe: { argv: ['/bin/sh', '-c', '<socket check>'] } }`
+  （按 `HC_SOCKET` → `$XDG_RUNTIME_DIR/herdr-core/<HC_SESSION>.sock` →
+  `${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/<session>/<session>.sock` 解析 herdr-core 会话套接字
+  并 `[ -S ]` 检查，不唤醒 cold core；存在判 `'active'`，否则 `'ready'`）
 - `discover`:
-  `{ argv: ['herdr', 'pane', 'list'], parser: { format: 'json', fields: { handle: ['pane_id', 'id'], label: ['label', 'title'], container: ['workspace_id', 'workspace', 'tab_id'], cwd: ['foreground_cwd', 'cwd'], command: ['argv', 'command', 'agent'], status: ['agent_status', 'status'] } } }`
+  `{ argv: ['hc', 'ls', '--json'], parser: { format: 'json', itemsPath: 'terminals', fields: { handle: ['address'], label: ['name', 'where'], container: ['where'], cwd: ['cwd'], command: ['agent'], status: ['state'] } } }`
 - `spawn`:
-  `{ argv: ['herdr', 'tab', 'create', '--cwd', '{{cwd}}', '--label', '{{title}}', '--no-focus'], capture: { regex: '"pane_id"\\s*:\\s*"([^"]+)"', group: 1 } }`
-- `afterSpawn`: `[{ argv: ['herdr', 'pane', 'run', '{{handle}}', '{{wrappedCommand}}'] }]`
-- `probe`: `{ argv: ['herdr', 'pane', 'get', '{{handle}}'] }`（叠加 `exitSentinel` 日志检查）
-- `logs`: `{ argv: ['herdr', 'pane', 'read', '{{handle}}', '--source', 'recent-unwrapped', '--lines', '{{lines}}'] }`
-- `stop`: `{ argv: ['herdr', 'pane', 'close', '{{handle}}'] }`
-- `send`: `{ argv: ['herdr', 'pane', 'send-text', '{{handle}}', '{{input}}'] }`
-- `locationHint`: `'herdr · pane {{handle}} (tab "{{title}}")'`
+  `{ argv: ['hc', 'run', '--bg', '--json', '--cwd', '{{cwd}}', '--no-parent', '--no-notify', '--', '{{shell}}', '-lc', '{{command}}'], capture: { regex: '"address"\\s*:\\s*"([^"]+)"', group: 1 } }`
+- `afterSpawn`: `[]`
+- `probe`: `{ argv: ['hc', 'get', '{{handle}}', '--json'], stdoutRegex: '"state"\\s*:\\s*"live"' }`
+- `logs`: `{ argv: ['hc', 'read', '{{handle}}', '--lines', '{{lines}}'] }`（管道输出为纯文本）
+- `stop`: `{ argv: ['hc', 'kill', '{{handle}}', '--json'] }`（已结束终端保留在 `hc` 历史中，可按需 `hc rm`）
+- `send`: `{ argv: ['hc', 'send', '--json', '--', '{{handle}}', '{{input}}'] }`
+- `locationHint`: `'herdr · terminal {{handle}} (hc attach {{handle}})'`
 
 ### 2. `tmux`（无头 TUI 复用器基线）
 
