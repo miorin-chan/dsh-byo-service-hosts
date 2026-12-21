@@ -1,7 +1,7 @@
 # 实现说明
 
 本文定义 `@miorin/dsh-byo-service-hosts` 的模块分层、数据结构、四大内置预设模板、
-交互式启动方案桥接、DSH `0.2.3-alpha.4` 服务绑定与验证方案。
+交互式启动方案桥接、DSH 服务绑定与验证方案。
 产品目标与验收标准见 [产品设计](../DESIGN.md)。
 
 ## 模块分层与构建边界
@@ -385,7 +385,7 @@ export interface WorkspaceRecord {
 - `send`: `undefined`
 - `locationHint`: `'pm2 · app {{handle}} (pm2 monit / pm2 logs {{handle}})'`
 
-## DSH `0.2.3-alpha.4` 服务绑定与交互桥接
+## DSH 服务绑定与交互桥接
 
 ### Host 入口与根会话门控
 

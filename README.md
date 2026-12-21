@@ -5,7 +5,7 @@
 Delegates dev servers, file watchers, and local daemons to your own external Service Host (`herdr-core`,
 `wezterm`, `tmux`, `pm2`, or custom CLI profiles) while keeping short, bounded commands inside DeepSeek Harness.
 
-Requires DeepSeek Harness `>=0.3.0-alpha.1 <0.3.1-0` and at least one configured external Service Host CLI.
+Requires at least one configured external Service Host CLI.
 
 ## What it provides
 
