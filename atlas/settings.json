@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "owner": "@miorin/dsh-byo-service-hosts",
+  "items": [
+    {
+      "id": "detail",
+      "control": "detail",
+      "title": {
+        "de": "Eigene Dienst-Hosts",
+        "en": "BYO service hosts",
+        "es": "Hosts de servicios propios",
+        "fr": "Hôtes de services personnalisés",
+        "ja": "カスタムサービスホスト",
+        "pt": "Hosts de serviços próprios",
+        "ru": "Свои хосты сервисов",
+        "zh": "自定义服务宿主"
+      }
+    }
+  ]
+}
