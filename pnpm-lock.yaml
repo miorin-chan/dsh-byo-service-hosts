@@ -67,8 +67,8 @@ importers:
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(709db9b126ff2e917b3cbfa9fab0b0d8)
       '@miorin/dsh-interaction-ui':
-        specifier: file:../../packages/dsh-interaction-ui
-        version: file:../../packages/dsh-interaction-ui(react@19.3.1)
+        specifier: 0.1.0
+        version: 0.1.0(react@19.3.1)
       '@miorin/dsh-plugin-knobs-ui':
         specifier: 0.1.2
         version: 0.1.2(react@19.3.1)
@@ -509,8 +509,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@miorin/dsh-interaction-ui@file:../../packages/dsh-interaction-ui':
-    resolution: {directory: ../../packages/dsh-interaction-ui, type: directory}
+  '@miorin/dsh-interaction-ui@0.1.0':
+    resolution: {integrity: sha512-VfOWqjoN6cchm5tILRrEsyoy95EHhpGZtPHKvMQm7K81VtuoKh8Pno6OIeizX6vD/Z8gG4eO2jhhzIDQNJF8Ag==}
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: ^19.0.0
@@ -1046,7 +1046,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@miorin/dsh-interaction-ui@file:../../packages/dsh-interaction-ui(react@19.3.1)':
+  '@miorin/dsh-interaction-ui@0.1.0(react@19.3.1)':
     dependencies:
       react: 19.3.1
 

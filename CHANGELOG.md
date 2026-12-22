@@ -2,7 +2,7 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
-## Unreleased
+## 0.1.2 — 2026-12-22
 
 - Let the launch confirmation card choose the `herdr-app` space and tab (existing or new,
   with a new pane) while showing the target and refreshing after host, name, or working-directory edits.
@@ -15,6 +15,9 @@ All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this fi
   replace the host card grid with a native host menu, remove raw probe logs and verbose copy,
   and simplify the detail page.
 - Update the eight-locale UI copy and concise unavailable-host cues.
+- Review pending service launch proposals in Activity hub and the composer drawer, support `herdr-app` placement,
+  and expose native details to Atlas.
+- Shorten the plugin detail page and align localized copy across eight locales.
 
 ## 0.1.1 — 2026-12-15
 
@@ -30,6 +33,6 @@ All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this fi
   and conditional `service_send` tools plus root-agent standing system-prompt guidance.
 - Add interactive `ServiceLaunchComposer` on `conversation.composer` backed by authenticated
   SSE/POST proposal brokering (`decisionMode: "ask" | "auto"`), startup readiness verification
-  with abort rollback, and `storageDomain` persistence.
+with abort rollback, and `storageDomain` persistence.
 - Add plugin detail settings panel (`plugins.bundle.config`) using `@miorin/dsh-plugin-knobs-ui`
   with 8-locale UI copy (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`).
