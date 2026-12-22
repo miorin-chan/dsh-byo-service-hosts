@@ -105,11 +105,11 @@ const baseLabels = {
 
     settingsTitle: '设置',
     decisionModeLabel: '启动确认',
-    decisionModeHint: '询问会在启动前展示方案卡；自动直接采用推荐方案。',
+    decisionModeHint: '询问会在启动前展示方案卡；自动直接采用推荐的宿主。',
     decisionModeAsk: '询问',
     decisionModeAuto: '自动',
     preferredHostLabel: '首选宿主',
-    preferredHostHint: '可用时优先推荐；留空则自动选择。',
+    preferredHostHint: '可用时预先选中；否则自动选择。',
     preferredHostNone: '自动选择（运行中优先）',
     refreshHosts: '刷新宿主可用性',
     readinessLabel: '启动观察窗口（ms）',
@@ -208,7 +208,7 @@ const baseLabels = {
     placementExistingSpace: 'Bestehender Space „{name}“',
     placementNewTab: 'Neuer Tab „{name}“',
     placementExistingTab: 'Bestehender Tab „{name}“',
-    placementNewPane: 'Neuer Bereich',
+    placementNewPane: 'Neues Pane',
     placementAppUnavailable: '{surface} ist nicht verbunden; der Dienst startet trotzdem und öffnet in einem neuen Space.',
 
     settingsTitle: 'Einstellungen',
