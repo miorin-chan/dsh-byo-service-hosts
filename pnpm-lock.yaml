@@ -70,8 +70,8 @@ importers:
         specifier: file:../../packages/dsh-interaction-ui
         version: file:../../packages/dsh-interaction-ui(react@19.3.1)
       '@miorin/dsh-plugin-knobs-ui':
-        specifier: 0.1.1
-        version: 0.1.1(react@19.3.1)
+        specifier: 0.1.2
+        version: 0.1.2(react@19.3.1)
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -511,11 +511,12 @@ packages:
 
   '@miorin/dsh-interaction-ui@file:../../packages/dsh-interaction-ui':
     resolution: {directory: ../../packages/dsh-interaction-ui, type: directory}
+    engines: {node: '>=22.18.0'}
     peerDependencies:
       react: ^19.0.0
 
-  '@miorin/dsh-plugin-knobs-ui@0.1.1':
-    resolution: {integrity: sha512-Qt44C0qOtBZEef1gZFerf6ea1VtnUEudSwf8Izxt6G3Kld8mLteFojWUJ2T0keA9I3CO6r71LijmW90yG/aJDg==}
+  '@miorin/dsh-plugin-knobs-ui@0.1.2':
+    resolution: {integrity: sha512-ghisGa5cmpLpTg5So1NgY+fFbb7KWAvzHmlJPlmK3Wv9RoYcUZ3XgemhhcZui115Cn7CD1nzIFkG21TtLN46Bw==}
     engines: {node: ^22.18.0 || >=24.11.0}
     peerDependencies:
       react: ^18.3.0 || ^19.0.0
@@ -1049,7 +1050,7 @@ snapshots:
     dependencies:
       react: 19.3.1
 
-  '@miorin/dsh-plugin-knobs-ui@0.1.1(react@19.3.1)':
+  '@miorin/dsh-plugin-knobs-ui@0.1.2(react@19.3.1)':
     dependencies:
       react: 19.3.1
 
