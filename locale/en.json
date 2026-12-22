@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "BYO service hosts",
-    "description": "Delegates dev servers and long-running services to your own terminal or process host while keeping short jobs inside DSH.",
+    "description": "Lets the agent run dev servers and other long-running services in your own terminal or process manager, such as tmux, WezTerm or pm2. You confirm each one before it starts.",
     "detail": "docs/DETAIL.md"
   }
 }

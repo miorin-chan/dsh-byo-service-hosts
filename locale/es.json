@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Hosts de servicios propios",
-    "description": "Delega servidores de desarrollo y servicios persistentes en tu propio terminal o gestor de procesos sin sacar las tareas cortas de DSH."
+    "description": "Permite que el agente ejecute servidores de desarrollo y otros servicios persistentes en su propio terminal o gestor de procesos, como tmux, WezTerm o pm2. Usted confirma cada inicio."
   }
 }

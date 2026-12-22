@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "自定义服务宿主",
-    "description": "将开发服务器等常驻服务托管到你自己的终端或进程管理器，短期任务继续留在 DSH 内执行。",
+    "description": "让智能体把开发服务器等常驻服务放到你自己的终端或进程管理器里运行，例如 tmux、WezTerm 或 pm2。启动前由你确认。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

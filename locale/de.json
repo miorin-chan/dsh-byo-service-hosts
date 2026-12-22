@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Eigene Dienst-Hosts",
-    "description": "Übergibt Dev-Server und langlebige Dienste an eigene Terminal- oder Prozess-Hosts, während kurze Aufgaben in DSH bleiben."
+    "description": "Lässt den Agenten Dev-Server und andere Dauerdienste in Ihrem eigenen Terminal oder Prozessmanager ausführen, etwa tmux, WezTerm oder pm2. Sie bestätigen jeden Start."
   }
 }
