@@ -149,6 +149,7 @@ function parseSettingsPatch(raw: unknown): Partial<RuntimeSettings> {
     decisionMode?: DecisionMode
     preferredHost?: string
     readinessWindowMs?: number
+    shareWindowContext?: boolean
   } = {}
   if ('decisionMode' in raw && raw.decisionMode !== undefined) {
     if (raw.decisionMode !== 'ask' && raw.decisionMode !== 'auto') {
@@ -167,6 +168,12 @@ function parseSettingsPatch(raw: unknown): Partial<RuntimeSettings> {
       throw new Error('readinessWindowMs must be an integer')
     }
     patch.readinessWindowMs = raw.readinessWindowMs
+  }
+  if ('shareWindowContext' in raw && raw.shareWindowContext !== undefined) {
+    if (typeof raw.shareWindowContext !== 'boolean') {
+      throw new Error('shareWindowContext must be a boolean')
+    }
+    patch.shareWindowContext = raw.shareWindowContext
   }
   return patch
 }

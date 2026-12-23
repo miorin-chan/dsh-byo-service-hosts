@@ -28,6 +28,19 @@ const primitivesStub = {
   Input: React.forwardRef(({ icon, className, ...rest }: Record<string, unknown>, ref) =>
     React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', { ...rest, ref }))),
   StateDot: (props: Record<string, unknown>) => React.createElement('span', { 'data-state': props.state }),
+  Switch: ({ checked, onChange, label, disabled }: {
+    checked: boolean
+    onChange: (next: boolean) => void
+    label: string
+    disabled?: boolean
+  }) => React.createElement('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': checked,
+    'aria-label': label,
+    disabled,
+    onClick: () => { if (!disabled) onChange(!checked) },
+  }),
   Tag: ({ children, tone }: Record<string, unknown>) =>
     React.createElement('span', { 'data-tag-tone': tone }, children as React.ReactNode),
   SegmentedControl: ({ id, value, options, onChange, disabled }: {
@@ -484,6 +497,35 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       },
     }])
     await act(async () => { renderer.unmount() })
+
+    // Pre-selects agent recommendedPlacement without extra clicks.
+    const recommendedSubmitted: LaunchDecision[] = []
+    const recommendedPending = new plugin.PendingServiceLaunch(
+      { ...proposal, proposalId: 'p-rec', recommendedPlacement: { space: 'sp-other', tab: 'tab-other' } },
+      async decision => {
+        recommendedSubmitted.push(decision)
+        return { ok: true }
+      },
+    )
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, {
+          matched: recommendedPending,
+          t: tStub,
+          requestPlacementPreview: async () => preview,
+        }),
+      )
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const recLaunchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
+    await act(async () => { recLaunchBtn.props.onClick() })
+    assert.deepEqual(recommendedSubmitted[0]?.action === 'confirm' ? recommendedSubmitted[0].placement : undefined, {
+      spaceMode: 'existing',
+      spaceId: 'sp-other',
+      tabMode: 'existing',
+      tabId: 'tab-other',
+    })
+    await act(async () => { renderer.unmount() })
   })
 
   test('SettingsPanel returns null for card view and loads/persists settings in page view', async () => {
@@ -494,7 +536,12 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     assert.equal(renderer.toJSON(), null)
     await act(async () => { renderer.unmount() })
 
-    let current: RuntimeSettings = { decisionMode: 'ask', preferredHost: '', readinessWindowMs: 4000 }
+    let current: RuntimeSettings = {
+      decisionMode: 'ask',
+      preferredHost: '',
+      readinessWindowMs: 4000,
+      shareWindowContext: false,
+    }
     const hosts: HostStatusItem[] = [{
       id: 'tmux',
       label: 'tmux',
@@ -538,6 +585,12 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       readinessInput.props.onBlur()
     })
     assert.deepEqual(patches[2], { readinessWindowMs: 2500 })
+
+    const shareSwitch = renderer.root.find(node => node.type === 'button' && node.props.role === 'switch')
+    await act(async () => {
+      shareSwitch.props.onClick()
+    })
+    assert.deepEqual(patches[3], { shareWindowContext: true })
 
     await act(async () => { renderer.unmount() })
   })

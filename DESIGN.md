@@ -48,6 +48,9 @@
     `service_list` 还会只读列举其当前活跃的 Session / Tab / 进程名称、目录与命令摘要；为保护跨项目隐私并减少上下文噪音，
     剔除本工作区已托管租约后，**默认仅向模型展示规范化 `cwd` 位于当前工作区根（或其子目录）内的外部活跃条目**，
     其余工作区外的外部窗格仅记入隐藏计数（用于内部规避重名），不向模型暴露路径与命令细节。
+    在详情页开启可选的「向智能体共享窗口布局」（`shareWindowContext`，默认关闭）后，
+    `service_list` 改用跨工作区视图并附带呈现层空间与标签页列表（如 `herdr-app` 的本地 space/tab），
+    `service_ensure` 也接受可选的 `recommendedPlacement`（`space` / `tab`）用于预选或建议打开位置。
 - **发起启动时必请求用户选择启动方案（默认推荐 + 默认填入，允许修改）**：
   若目标服务经探活已在运行且未要求 `restart`、也未变更启动命令，属只读幂等命中直接返回现况；
   凡需新起进程、重启或变更启动命令，在默认 `decisionMode: 'ask'` 下均需用户明确确认。
@@ -94,8 +97,9 @@
 - **模型侧最小工具面与详情页轻量设置**：仅向根会话（排除 `origin === 'subagent'`）注册 `service_list`、
   `service_ensure`、`service_logs`、`service_stop` 及按宿主能力可选暴露的 `service_send`，
   并经 `agent.ctx.systemPrompt.section` 注入前缀稳定的简短路由与只读探测纪律。
-  插件详情页通过 `plugins.bundle.config` 仅提供三项原生设置：启动确认方式（`ask` / `auto`）、
-  首选宿主（`preferredHost`）与启动观察窗时长（`readinessWindowMs`），沿用宿主主题、控件与留白，说明文字保持简短。
+  插件详情页通过 `plugins.bundle.config` 提供四项原生设置：启动确认方式（`ask` / `auto`）、首选宿主（`preferredHost`）、
+  启动观察窗时长（`readinessWindowMs`）与默认关闭的「向智能体共享窗口布局」（`shareWindowContext`），
+  沿用宿主主题、控件与留白，说明文字保持简短。
 - **不在范围内**：不替换 DSH 短期 `ctx.jobs` 通道；不在 DSH 界面内嵌终端仿真器或实时日志仪表盘；
   不为外部宿主派生的子进程提供操作系统级沙箱；不跨非本地远程执行环境托管本地守护进程。
 

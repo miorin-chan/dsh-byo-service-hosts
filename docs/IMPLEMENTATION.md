@@ -147,6 +147,8 @@ export interface ByoServiceHostsConfig {
   readonly preferredHost?: string
   /** 默认启动就绪观察窗（毫秒，默认 4_000，范围 500–30_000）。 */
   readonly readinessWindowMs: number
+  /** 默认关闭；开启后 `service_list` 返回跨工作区条目与呈现层 space/tab，`service_ensure` 采纳 `recommendedPlacement`。 */
+  readonly shareWindowContext: boolean
   /** 内置预设与用户自定义合并后的宿主列表。 */
   readonly hosts: readonly HostProfile[]
 }
@@ -182,6 +184,8 @@ export interface LaunchProposal {
   readonly recommendedCommand: string
   /** 预填进目录输入框的相对工作区子路径（工作区根为 `'.'`）。 */
   readonly recommendedCwd: string
+  /** 仅在 `shareWindowContext` 开启时携带模型建议的目标 space / tab。 */
+  readonly recommendedPlacement?: RecommendedPlacement
   readonly candidates: readonly HostCandidate[]
   readonly createdAt: number
 }
@@ -431,9 +435,10 @@ export interface WorkspaceRecord {
     提交前同步校验快照与宿主可用性，发送期间锁定提案，失败可重试。
     SSE 撤回时先使旧实例失效，再移除待决载体。
     迟到的 HTTP 响应无法重新启用已撤回的表单。
-- 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供三行平铺设置：
+- 插件详情页（`plugins.bundle.config`，仅 `view === 'page'` 渲染）内联 `@miorin/dsh-plugin-knobs-ui`，提供四行平铺设置：
   `decisionMode`（`SegmentedControl`：`ask` / `auto`）、`preferredHost`（`Menu` + 实时可用性状态文案）、
-  `readinessWindowMs`（`Input` + 32×32 重置图标 `Button`）；行首不放图标，说明文字保持单行简短。
+  `readinessWindowMs`（`Input` + 32×32 重置图标 `Button`）与 `shareWindowContext`（`Switch`，默认关闭）；
+  行首不放图标，说明文字保持单行简短。
 
 ### 推荐计算、决策路由与生命周期不变量
 
@@ -474,8 +479,8 @@ export interface WorkspaceRecord {
 
 | 工具名 | 必填参数 | 可选参数 | 职责与核心返回 |
 | --- | --- | --- | --- |
-| `service_list` | 无 | `includePreferences`（默认 `true`） | **提案前最小只读探测入口**：零副作用探测各启用宿主三态可用性，并行探活当前工作区存量租约，并在 `active` 宿主上执行可选 `discover` 后默认按当前工作区 `cwd` 过滤，返回 `running`、`recentlyExited`、`discovered`、`hiddenOtherWorkspaceCount`、`preferences` 与 `hosts` 可用状态表。 |
-| `service_ensure` | `name` | `command`, `cwd`, `recommendedHost`, `restart`, `readyPattern`, `readyTimeoutMs` | 若同名同命令已存活且 `!restart`，直接返回 `already_running`；否则经只读探测构建推荐方案，按 `decisionMode` 请求用户确认/修改（或 `auto` 自动代选）后启动并完成观察窗握手，返回最终生效的 `name`、`host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`（用户取消时返回 `cancelled`）。 |
+| `service_list` | 无 | `includePreferences`（默认 `true`） | **提案前最小只读探测入口**：零副作用探测各启用宿主三态可用性，并行探活当前工作区存量租约，并在 `active` 宿主上执行可选 `discover`（默认按当前工作区 `cwd` 过滤）；返回 `running`、`recentlyExited`、`discovered`、`hiddenOtherWorkspaceCount`、`preferences` 与 `hosts` 可用状态表；开启 `shareWindowContext` 后同时返回跨工作区条目、`windowContextShared: true` 与呈现层 `presentations`（space/tab）。 |
+| `service_ensure` | `name` | `command`, `cwd`, `recommendedHost`, `recommendedPlacement`, `restart`, `readyPattern`, `readyTimeoutMs` | 若同名同命令已存活且 `!restart`，直接返回 `already_running`；否则经只读探测构建推荐方案（开启 `shareWindowContext` 时透传并预选/应用 `recommendedPlacement`），按 `decisionMode` 请求用户确认/修改（或 `auto` 自动代选）后启动并完成观察窗握手，返回最终生效的 `name`、`host`、`handle`、`locationHint`、`command`、`cwd` 与尾部 `logs`（用户取消时返回 `cancelled`）。 |
 | `service_logs` | `name` | `lines`（默认 `80`，范围 `1`–`500`） | 非消耗式读取尾部日志快照；服务中途崩溃时仍尽力取回残留死窗格或历史日志，汇报 `stopped` 并清理失效租约。 |
 | `service_stop` | `name` | 无 | 停止指定服务并移除租约（保留 `preferences[name]` 供下次预填参考）。 |
 | `service_send` | `name`, `input` | 无 | 仅在至少一个启用宿主声明 `send` 时注册；在不支持 `send` 的宿主（如 `pm2`）上返回明确不支持提示并建议改用 `service_ensure(restart: true)`。 |

@@ -23,6 +23,7 @@ import {
   MAX_READINESS_WINDOW_MS,
   MIN_READINESS_WINDOW_MS,
   isValidServiceName,
+  type RecommendedPlacement,
 } from './protocol.js'
 
 export const SYSTEM_PROMPT_SECTION = 'tool:byo-service-hosts'
@@ -71,6 +72,21 @@ function optionalPositiveInt(value: unknown, field: string, min: number, max: nu
   return value
 }
 
+function optionalRecommendedPlacement(value: unknown): RecommendedPlacement | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw new Error('recommendedPlacement must be an object')
+  const space = optionalNonEmptyString(value.space, 'recommendedPlacement.space')
+  const tab = optionalNonEmptyString(value.tab, 'recommendedPlacement.tab')
+  if (space === 'new' && tab !== undefined && tab !== 'new') {
+    throw new Error('recommendedPlacement.tab cannot target an existing tab when space is "new"')
+  }
+  if (space === undefined && tab === undefined) return undefined
+  return {
+    ...(space === undefined ? {} : { space }),
+    ...(tab === undefined ? {} : { tab }),
+  }
+}
+
 async function resolveLocalWorkspace(
   deps: ToolsDeps,
   exec: ToolRunContext,
@@ -111,7 +127,11 @@ function renderListResult(value: WorkspaceListResult): ContentBlock[] {
   }
 
   if (value.discovered.length > 0) {
-    lines.push('Active unmanaged sessions/tabs in this workspace:')
+    lines.push(
+      value.windowContextShared
+        ? 'Active unmanaged sessions/tabs/panes (all workspaces):'
+        : 'Active unmanaged sessions/tabs in this workspace:',
+    )
     for (const entry of value.discovered) {
       const details = [
         entry.container ? `container=${entry.container}` : undefined,
@@ -122,7 +142,36 @@ function renderListResult(value: WorkspaceListResult): ContentBlock[] {
       lines.push(`- [${entry.hostId}] ${entry.label} (handle=${entry.handle})${details ? ` | ${details}` : ''}`)
     }
   } else {
-    lines.push('Active unmanaged sessions/tabs in this workspace: none.')
+    lines.push(
+      value.windowContextShared
+        ? 'Active unmanaged sessions/tabs/panes (all workspaces): none.'
+        : 'Active unmanaged sessions/tabs in this workspace: none.',
+    )
+  }
+
+  if (value.presentations !== undefined && value.presentations.length > 0) {
+    lines.push('Presentation spaces and tabs (for recommendedPlacement in service_ensure):')
+    for (const pres of value.presentations) {
+      if (!pres.appAvailable) {
+        lines.push(`- [${pres.hostId} / ${pres.surfaceLabel}] not connected (will open in a new space)`)
+        continue
+      }
+      lines.push(`- [${pres.hostId} / ${pres.surfaceLabel}]`)
+      if (pres.spaces.length === 0) {
+        lines.push('  (no existing local spaces)')
+        continue
+      }
+      for (const space of pres.spaces) {
+        const meta = [
+          space.name ? `name=${space.name}` : undefined,
+          space.folder ? `folder=${space.folder}` : undefined,
+        ].filter((part): part is string => part !== undefined).join(', ')
+        const tabs = space.tabs.length > 0
+          ? space.tabs.map(tab => (tab.name ? `${tab.id} (${tab.name})` : tab.id)).join(', ')
+          : 'none'
+        lines.push(`  - space ${space.id}${meta ? ` (${meta})` : ''} | tabs: ${tabs}`)
+      }
+    }
   }
 
   if (value.hiddenOtherWorkspaceCount > 0) {
@@ -242,6 +291,7 @@ export function buildSystemPromptGuidance(manager: ServiceManager): string {
     `Enabled service hosts: ${hostSummary || 'none'}.`,
     'Before calling service_ensure, you may call service_list as a minimal read-only probe to inspect managed services,',
     'active unmanaged sessions/tabs already inside this workspace, and live host availability (active/ready/unavailable).',
+    'When window layout sharing is enabled in settings, service_list also exposes all active sessions/panes and presentation spaces/tabs, and service_ensure accepts recommendedPlacement ({ space, tab }) to suggest where to open the service.',
     'Every real launch/restart/replace in service_ensure presents a pre-filled Launch Proposal card to the user (unless decisionMode is auto)',
     'so they can review or edit the service name, host, command, and cwd; if the user cancels, respect the cancellation and never fall back to starting the server in bash.',
     'Use service_logs for non-consuming log inspection and service_stop when stopping a managed service.' + sendNote,
@@ -281,6 +331,8 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
           recentlyExited: { type: 'array', items: { type: 'object' } },
           discovered: { type: 'array', items: { type: 'object' } },
           hiddenOtherWorkspaceCount: { type: 'integer' },
+          windowContextShared: { type: 'boolean' },
+          presentations: { type: 'array', items: { type: 'object' } },
           preferences: { type: 'array', items: { type: 'object' } },
           hosts: { type: 'array', items: { type: 'object' } },
         },
@@ -333,6 +385,21 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
           description: 'Recommended working directory inside the current workspace (relative subpath or "."; defaults to ".").',
         },
         recommendedHost: recommendedHostSchema,
+        recommendedPlacement: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'Suggested space and tab when window layout sharing is enabled in settings.',
+          properties: {
+            space: {
+              type: 'string',
+              description: 'Existing space id to open in, or "new" for a new space.',
+            },
+            tab: {
+              type: 'string',
+              description: 'Existing tab id inside the chosen space, or "new" for a new tab.',
+            },
+          },
+        },
         restart: {
           type: 'boolean',
           description: 'Set true to restart an already-running service (triggers a fresh Launch Proposal in ask mode).',
@@ -380,6 +447,7 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
       const command = optionalNonEmptyString(args.command, 'command')
       const cwd = optionalNonEmptyString(args.cwd, 'cwd')
       const recommendedHost = optionalNonEmptyString(args.recommendedHost, 'recommendedHost')
+      const recommendedPlacement = optionalRecommendedPlacement(args.recommendedPlacement)
       const restart = optionalBoolean(args.restart, 'restart')
       const readyPattern = optionalNonEmptyString(args.readyPattern, 'readyPattern')
       const readyTimeoutMs = optionalPositiveInt(
@@ -393,6 +461,7 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
         ...(command === undefined ? {} : { command }),
         ...(cwd === undefined ? {} : { cwd }),
         ...(recommendedHost === undefined ? {} : { recommendedHost }),
+        ...(recommendedPlacement === undefined ? {} : { recommendedPlacement }),
         ...(restart === undefined ? {} : { restart }),
         ...(readyPattern === undefined ? {} : { readyPattern }),
         ...(readyTimeoutMs === undefined ? {} : { readyTimeoutMs }),

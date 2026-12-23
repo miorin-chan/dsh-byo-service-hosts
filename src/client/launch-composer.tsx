@@ -66,9 +66,15 @@ export class PendingServiceLaunch implements SessionPendingInteractionBase {
   ) {
     this.key = `byo-service-launch:${proposal.proposalId}`
     this.sessionId = proposal.sessionId as SessionId
+    const selectedHostId = initialHostId(proposal)
+    const placementChoice = initialPlacementChoice(proposal, selectedHostId)
     this.state = {
-      name: proposal.recommendedName, command: proposal.recommendedCommand, cwd: proposal.recommendedCwd,
-      selectedHostId: initialHostId(proposal), phase: 'ready',
+      name: proposal.recommendedName,
+      command: proposal.recommendedCommand,
+      cwd: proposal.recommendedCwd,
+      selectedHostId,
+      ...(placementChoice === undefined ? {} : { placementChoice }),
+      phase: 'ready',
     }
   }
 
@@ -353,6 +359,17 @@ function initialHostId(proposal: LaunchProposal): string {
     return proposal.recommendedHostId
   }
   return proposal.candidates.find(c => c.available)?.id ?? ''
+}
+
+function initialPlacementChoice(proposal: LaunchProposal, selectedHostId: string): Draft['placementChoice'] {
+  const rec = proposal.recommendedPlacement
+  const selectedHost = proposal.candidates.find(c => c.id === selectedHostId && c.available)
+  if (rec === undefined || selectedHost?.surfaceLabel === undefined) return undefined
+  if (rec.space === undefined && rec.tab === undefined) return undefined
+  return {
+    ...(rec.space === undefined ? {} : { space: rec.space === 'new' ? null : rec.space }),
+    ...(rec.tab === undefined ? {} : { tab: rec.tab === 'new' ? null : rec.tab }),
+  }
 }
 
 export function titleKeyForIntent(intent: LaunchProposal['intent']): LabelKey {

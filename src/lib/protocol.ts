@@ -52,6 +52,20 @@ export interface DiscoveredEntry {
   readonly status?: string
 }
 
+export interface RecommendedPlacement {
+  /** Existing space id to open in, or `'new'` to open in a new space. */
+  readonly space?: string
+  /** Existing tab id inside the chosen space, or `'new'` to open in a new tab. */
+  readonly tab?: string
+}
+
+export interface HostPresentationSpaces {
+  readonly hostId: string
+  readonly surfaceLabel: string
+  readonly appAvailable: boolean
+  readonly spaces: readonly PlacementSpaceOption[]
+}
+
 export interface LaunchProposal {
   readonly proposalId: string
   readonly sessionId: string
@@ -61,6 +75,7 @@ export interface LaunchProposal {
   readonly recommendedHostId?: string
   readonly recommendedCommand: string
   readonly recommendedCwd: string
+  readonly recommendedPlacement?: RecommendedPlacement
   readonly candidates: readonly HostCandidate[]
   readonly createdAt: number
 }
@@ -89,6 +104,7 @@ export interface RuntimeSettings {
   readonly decisionMode: DecisionMode
   readonly preferredHost: string
   readonly readinessWindowMs: number
+  readonly shareWindowContext: boolean
 }
 
 export interface HostStatusItem {

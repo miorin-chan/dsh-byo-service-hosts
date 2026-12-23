@@ -6,9 +6,10 @@ import { describe, test } from 'node:test'
 import { normalizeConfig } from '../lib/config.js'
 import type { CommandExecutionResult, SubprocessRunner } from '../lib/driver.js'
 import { ServiceManager } from '../lib/manager.js'
-import { BUILTIN_PRESETS } from '../lib/presets.js'
+import { BUILTIN_PRESETS, HERDR_CORE_PRESET } from '../lib/presets.js'
 import type { LaunchDecision, LaunchProposal } from '../lib/protocol.js'
 import { ServiceStore } from '../lib/store.js'
+import { createTools } from '../lib/tools.js'
 
 interface FakeSlot {
   handle: string
@@ -284,6 +285,129 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
       assert.ok(env.getStopCalls() > stopsBefore, 'abort must stop half-started slot')
     } finally {
       rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  test('shareWindowContext exposes cross-workspace entries and presentation spaces and honors recommendedPlacement', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-share-'))
+    const otherWs = mkdtempSync(join(tmpdir(), 'dsh-bsh-share-other-'))
+    try {
+      const canonWs = realpathSync(ws)
+      const canonOther = realpathSync(otherWs)
+      const spawnArgvs: Array<readonly string[]> = []
+      const runner: SubprocessRunner = {
+        async resolveExecutable(program) {
+          return program === 'hc' ? '/usr/local/bin/hc' : undefined
+        },
+        async run(spec): Promise<CommandExecutionResult> {
+          const argv = spec.argv
+          if (argv[0] === 'hc' && argv[1] === '--version') return { exitCode: 0, stdout: 'hc 0.1.0\n', stderr: '' }
+          if (argv[0] === '/bin/sh') return { exitCode: 0, stdout: '', stderr: '' }
+          if (argv[0] === 'hc' && argv[1] === 'ls') {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                terminals: [
+                  { address: 't1', name: 'local', cwd: canonWs, state: 'live' },
+                  { address: 't2', name: 'other', cwd: canonOther, state: 'live' },
+                ],
+              }),
+              stderr: '',
+            }
+          }
+          if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                spaces: [
+                  { id: 'sp-ws', name: 'ws', folder: canonWs, machine: null, tabs: [] },
+                  { id: 'sp-other', name: 'other', folder: canonOther, machine: null, tabs: [{ id: 'tab-other', name: 'logs' }] },
+                ],
+              }),
+              stderr: '',
+            }
+          }
+          if (argv[0] === 'hc' && argv[1] === 'run') {
+            spawnArgvs.push(argv)
+            return { exitCode: 0, stdout: '{"address":"t99","state":"live"}\n', stderr: '' }
+          }
+          if (argv[0] === 'hc' && argv[1] === 'get') {
+            return { exitCode: 0, stdout: '{"address":"t99","state":"live"}\n', stderr: '' }
+          }
+          if (argv[0] === 'hc' && argv[1] === 'read') return { exitCode: 0, stdout: 'ready\n', stderr: '' }
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      }
+
+      const cfg = normalizeConfig({ decisionMode: 'ask', readinessWindowMs: 500 }, [HERDR_CORE_PRESET])
+      let seenProposal: LaunchProposal | undefined
+      const manager = new ServiceManager(
+        cfg,
+        runner,
+        new ServiceStore(),
+        {
+          async request(proposal) {
+            seenProposal = proposal
+            return { proposalId: proposal.proposalId, action: 'cancel' }
+          },
+        },
+        { pollIntervalMs: 10, sendSettleMs: 5 },
+      )
+
+      // Default off: hides other-workspace entries, omits presentations, ignores recommendedPlacement.
+      const hidden = await manager.listWorkspace(canonWs)
+      assert.equal(hidden.discovered.length, 1)
+      assert.equal(hidden.hiddenOtherWorkspaceCount, 1)
+      assert.equal(hidden.presentations, undefined)
+      await manager.ensureService(canonWs, 's1', {
+        name: 'web',
+        command: 'pnpm dev',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
+      })
+      assert.equal(seenProposal?.recommendedPlacement, undefined)
+
+      // Opt-in on: exposes all entries + spaces/tabs, forwards in ask mode, applies in auto mode.
+      await manager.updateSettings({ shareWindowContext: true })
+      const shared = await manager.listWorkspace(canonWs)
+      assert.equal(shared.windowContextShared, true)
+      assert.equal(shared.discovered.length, 2)
+      assert.equal(shared.hiddenOtherWorkspaceCount, 0)
+      assert.equal(shared.presentations?.[0]?.spaces.length, 2)
+
+      await manager.ensureService(canonWs, 's1', {
+        name: 'web',
+        command: 'pnpm dev',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
+      })
+      assert.deepEqual(seenProposal?.recommendedPlacement, { space: 'sp-other', tab: 'tab-other' })
+
+      await manager.updateSettings({ decisionMode: 'auto' })
+      const started = await manager.ensureService(canonWs, 's1', {
+        name: 'web',
+        command: 'pnpm dev',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
+      })
+      assert.equal(started.status, 'started')
+      assert.deepEqual(spawnArgvs[0]?.slice(10, 14), ['herdr.space=sp-other', '--label', 'herdr.tab=tab-other', '--'])
+
+      // Tool rejects existing tab inside a new space.
+      const tools = createTools({
+        manager,
+        workingDirectory: { ensure: async () => canonWs, host: () => undefined },
+      })
+      const ensureTool = tools.find(tool => tool.name === 'service_ensure') as unknown as {
+        execute: (args: unknown, exec: unknown) => Promise<unknown>
+      }
+      await assert.rejects(
+        () => ensureTool.execute(
+          { name: 'api', command: 'node index.js', recommendedPlacement: { space: 'new', tab: 'tab-1' } },
+          { agent: { session: { id: 's1' } }, signal: new AbortController().signal },
+        ),
+        /cannot target an existing tab when space is "new"/,
+      )
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+      rmSync(otherWs, { recursive: true, force: true })
     }
   })
 })

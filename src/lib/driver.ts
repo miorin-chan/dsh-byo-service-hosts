@@ -20,8 +20,11 @@ import type {
 import type {
   DiscoveredEntry,
   HostAvailability,
+  HostPresentationSpaces,
   PlacementPreview,
   PlacementSelection,
+  PlacementSpaceOption,
+  RecommendedPlacement,
 } from './protocol.js'
 import {
   canonicalizePath,
@@ -288,17 +291,27 @@ function parseLocalContainers(
   return parsed
 }
 
-export async function resolvePresentationPreview(
+function toSpaceOptions(containers: readonly DiscoveredContainer[]): PlacementSpaceOption[] {
+  return containers.map(container => ({
+    id: container.id,
+    ...(container.name === undefined ? {} : { name: container.name }),
+    folder: container.folder,
+    tabs: container.tabs.map(tab => ({
+      id: tab.id,
+      ...(tab.name === undefined ? {} : { name: tab.name }),
+    })),
+  }))
+}
+
+async function queryPresentationContainers(
   runner: SubprocessRunner,
   profile: HostProfile,
   vars: TemplateVars,
   cwd: string,
   signal?: AbortSignal,
-): Promise<PlacementPreview | undefined> {
+): Promise<{ readonly available: boolean; readonly containers: DiscoveredContainer[] }> {
   const spec = profile.presentation
-  if (spec === undefined) return undefined
-  let available = false
-  let localContainers: DiscoveredContainer[] = []
+  if (spec === undefined) return { available: false, containers: [] }
   try {
     const result = await runner.run({
       argv: expandArgv(spec.discover.argv, vars),
@@ -310,13 +323,52 @@ export async function resolvePresentationPreview(
       const parsed: unknown = JSON.parse(result.stdout)
       const containers = getDotPath(parsed, spec.discover.containersPath)
       if (Array.isArray(containers)) {
-        available = true
-        localContainers = parseLocalContainers(containers, spec.discover)
+        return {
+          available: true,
+          containers: parseLocalContainers(containers, spec.discover),
+        }
       }
     }
   } catch {
     // The host app is closed or unreachable: place the terminal in a fresh container.
   }
+  return { available: false, containers: [] }
+}
+
+/** Read-only discovery of all local presentation spaces/tabs (e.g. `herdr-app ls`). */
+export async function discoverPresentationSpaces(
+  runner: SubprocessRunner,
+  profile: HostProfile,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<HostPresentationSpaces | undefined> {
+  const spec = profile.presentation
+  if (spec === undefined) return undefined
+  const { available, containers } = await queryPresentationContainers(runner, profile, { cwd }, cwd, signal)
+  return {
+    hostId: profile.id,
+    surfaceLabel: spec.surfaceLabel ?? profile.label,
+    appAvailable: available,
+    spaces: available ? toSpaceOptions(containers) : [],
+  }
+}
+
+export async function resolvePresentationPreview(
+  runner: SubprocessRunner,
+  profile: HostProfile,
+  vars: TemplateVars,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<PlacementPreview | undefined> {
+  const spec = profile.presentation
+  if (spec === undefined) return undefined
+  const { available, containers: localContainers } = await queryPresentationContainers(
+    runner,
+    profile,
+    vars,
+    cwd,
+    signal,
+  )
   const folder = canonicalizePath(vars.cwd ?? cwd)
   let matched: DiscoveredContainer | undefined
   for (const container of localContainers) {
@@ -354,21 +406,57 @@ export async function resolvePresentationPreview(
         },
     pane: { mode: 'new' },
     options: {
-      spaces: available
-        ? localContainers.map(container => ({
-            id: container.id,
-            ...(container.name === undefined ? {} : { name: container.name }),
-            folder: container.folder,
-            tabs: container.tabs.map(tab => ({
-              id: tab.id,
-              ...(tab.name === undefined ? {} : { name: tab.name }),
-            })),
-          }))
-        : [],
+      spaces: available ? toSpaceOptions(localContainers) : [],
       newSpace,
       newTab,
     },
   }
+}
+
+/** Resolve an agent-suggested placement against a live preview, matching client pre-selection rules. */
+export function resolveRecommendedPlacement(
+  preview: PlacementPreview,
+  recommended: RecommendedPlacement,
+): PlacementSelection {
+  let spaceMode: 'existing' | 'new' = preview.space.mode
+  let spaceId = preview.space.id
+  let spaceOption = preview.space.mode === 'existing'
+    ? preview.options.spaces.find(space => space.id === preview.space.id)
+    : undefined
+
+  if (recommended.space === 'new') {
+    spaceMode = 'new'
+    spaceId = preview.options.newSpace.id
+    spaceOption = undefined
+  } else if (recommended.space !== undefined) {
+    const foundSpace = preview.options.spaces.find(space => space.id === recommended.space)
+    if (foundSpace !== undefined) {
+      spaceMode = 'existing'
+      spaceId = foundSpace.id
+      spaceOption = foundSpace
+    }
+  }
+
+  let tabMode: 'existing' | 'new' = 'new'
+  let tabId = preview.options.newTab.id
+  if (spaceMode === 'existing' && spaceOption !== undefined) {
+    if (spaceId === preview.space.id && preview.tab.mode === 'existing') {
+      tabMode = 'existing'
+      tabId = preview.tab.id
+    }
+    if (recommended.tab === 'new') {
+      tabMode = 'new'
+      tabId = preview.options.newTab.id
+    } else if (recommended.tab !== undefined) {
+      const foundTab = spaceOption.tabs.find(tab => tab.id === recommended.tab)
+      if (foundTab !== undefined) {
+        tabMode = 'existing'
+        tabId = foundTab.id
+      }
+    }
+  }
+
+  return { spaceMode, spaceId, tabMode, tabId }
 }
 
 export function applyPlacementSelection(

@@ -6,14 +6,20 @@
 
 import { randomUUID } from 'node:crypto'
 import type { ByoServiceHostsConfig, HostProfile } from './config.js'
-import { validateDecisionMode, validateReadinessWindowMs } from './config.js'
+import {
+  validateDecisionMode,
+  validateReadinessWindowMs,
+  validateShareWindowContext,
+} from './config.js'
 import {
   applyPlacementSelection,
   discoverEntries,
+  discoverPresentationSpaces,
   probeHostAvailability,
   probeService,
   readServiceLogs,
   resolvePresentationPreview,
+  resolveRecommendedPlacement,
   sendServiceInput,
   spawnService,
   stopServiceSlot,
@@ -26,11 +32,14 @@ import {
   isValidServiceName,
   type DiscoveredEntry,
   type HostCandidate,
+  type HostPresentationSpaces,
   type HostStatusItem,
   type LaunchDecision,
   type LaunchIntent,
   type LaunchProposal,
   type PlacementPreview,
+  type PlacementSelection,
+  type RecommendedPlacement,
   type RuntimeSettings,
 } from './protocol.js'
 import type { ServiceLease, ServicePreference, ServiceStore, WorkspaceRecord } from './store.js'
@@ -73,6 +82,8 @@ export interface WorkspaceListResult {
   readonly recentlyExited: readonly ExitedServiceView[]
   readonly discovered: readonly DiscoveredEntry[]
   readonly hiddenOtherWorkspaceCount: number
+  readonly windowContextShared?: boolean
+  readonly presentations?: readonly HostPresentationSpaces[]
   readonly preferences?: readonly ServicePreference[]
   readonly hosts: readonly HostStatusItem[]
 }
@@ -82,6 +93,7 @@ export interface EnsureServiceInput {
   readonly command?: string
   readonly cwd?: string
   readonly recommendedHost?: string
+  readonly recommendedPlacement?: RecommendedPlacement
   readonly restart?: boolean
   readonly readyPattern?: string
   readonly readyTimeoutMs?: number
@@ -230,6 +242,7 @@ export class ServiceManager {
       decisionMode: override.decisionMode ?? this.baseConfig.decisionMode,
       preferredHost: validPreferred,
       readinessWindowMs: override.readinessWindowMs ?? this.baseConfig.readinessWindowMs,
+      shareWindowContext: override.shareWindowContext ?? this.baseConfig.shareWindowContext,
     }
   }
 
@@ -238,6 +251,9 @@ export class ServiceManager {
       ...(patch.decisionMode === undefined ? {} : { decisionMode: validateDecisionMode(patch.decisionMode) }),
       ...(patch.readinessWindowMs === undefined ? {} : { readinessWindowMs: validateReadinessWindowMs(patch.readinessWindowMs) }),
       ...(patch.preferredHost === undefined ? {} : { preferredHost: this.validatePreferredHost(patch.preferredHost) }),
+      ...(patch.shareWindowContext === undefined
+        ? {}
+        : { shareWindowContext: validateShareWindowContext(patch.shareWindowContext) }),
     }
     await this.store.saveSettingsOverride(validated)
     return this.getEffectiveSettings()
@@ -406,6 +422,7 @@ export class ServiceManager {
       await this.store.saveWorkspace(wsKey, { ...record, leases: survivingLeases })
     }
 
+    const { shareWindowContext } = this.getEffectiveSettings()
     const enabledById = new Map(this.getEnabledHosts().map(h => [h.id, h]))
     const discoveredBatches = await Promise.all(hosts.map(async hostStatus => {
       const profile = enabledById.get(hostStatus.id)
@@ -417,11 +434,23 @@ export class ServiceManager {
     let hiddenOtherWorkspaceCount = 0
     for (const entry of discoveredBatches.flat()) {
       if (this.matchesManagedLease(entry, running)) continue
-      if (isWithinWorkspace(entry.cwd, workspaceReal)) {
+      if (shareWindowContext || isWithinWorkspace(entry.cwd, workspaceReal)) {
         discovered.push(entry)
       } else {
         hiddenOtherWorkspaceCount += 1
       }
+    }
+
+    let presentations: HostPresentationSpaces[] | undefined
+    if (shareWindowContext) {
+      const batch = await Promise.all(hosts.map(async hostStatus => {
+        const profile = enabledById.get(hostStatus.id)
+        if (profile === undefined || !hostStatus.available || profile.presentation === undefined) {
+          return undefined
+        }
+        return discoverPresentationSpaces(this.runner, profile, workspaceReal, options.signal)
+      }))
+      presentations = batch.filter((item): item is HostPresentationSpaces => item !== undefined)
     }
 
     running.sort((a, b) => a.name.localeCompare(b.name))
@@ -433,6 +462,7 @@ export class ServiceManager {
       recentlyExited,
       discovered,
       hiddenOtherWorkspaceCount,
+      ...(shareWindowContext ? { windowContextShared: true, presentations } : {}),
       ...(options.includePreferences === false ? {} : { preferences: Object.values(record.preferences) }),
       hosts,
     }
@@ -494,6 +524,9 @@ export class ServiceManager {
       ...(recommendedHostId === undefined ? {} : { recommendedHostId }),
       recommendedCommand,
       recommendedCwd: normalizedSubpath,
+      ...(settings.shareWindowContext && call.recommendedPlacement !== undefined
+        ? { recommendedPlacement: call.recommendedPlacement }
+        : {}),
       candidates,
       createdAt: this.now(),
     }
@@ -589,6 +622,19 @@ export class ServiceManager {
           .join('; ')
         throw new Error(`no available service host found (${summary || 'no enabled hosts'})`)
       }
+      let placement: PlacementSelection | undefined
+      if (proposal.recommendedPlacement !== undefined) {
+        const preview = await this.previewPlacement(
+          workspaceReal,
+          proposal.recommendedHostId,
+          proposal.recommendedName,
+          proposal.recommendedCwd,
+          options.signal,
+        )
+        if (preview !== undefined) {
+          placement = resolveRecommendedPlacement(preview, proposal.recommendedPlacement)
+        }
+      }
       decision = {
         proposalId: proposal.proposalId,
         action: 'confirm',
@@ -596,6 +642,7 @@ export class ServiceManager {
         hostId: proposal.recommendedHostId,
         command: proposal.recommendedCommand,
         cwd: proposal.recommendedCwd,
+        ...(placement === undefined ? {} : { placement }),
       }
     } else {
       if (options.isApprovalNever?.() === true) {

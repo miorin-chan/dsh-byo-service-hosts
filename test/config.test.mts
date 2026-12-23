@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { normalizeConfig, validateDecisionMode, validateReadinessWindowMs } from '../lib/config.js'
+import {
+  normalizeConfig,
+  validateDecisionMode,
+  validateReadinessWindowMs,
+  validateShareWindowContext,
+} from '../lib/config.js'
 import { BUILTIN_PRESETS } from '../lib/presets.js'
 import { DEFAULT_READINESS_WINDOW_MS } from '../lib/protocol.js'
 
@@ -10,6 +15,7 @@ describe('normalizeConfig', () => {
     assert.equal(cfg.decisionMode, 'ask')
     assert.equal(cfg.preferredHost, '')
     assert.equal(cfg.readinessWindowMs, DEFAULT_READINESS_WINDOW_MS)
+    assert.equal(cfg.shareWindowContext, false)
     assert.deepEqual(cfg.hosts.map(h => h.id), ['herdr-core', 'wezterm', 'tmux', 'pm2'])
     assert.equal(cfg.hosts.find(h => h.id === 'herdr-core')?.cli, 'hc')
     assert.equal(cfg.hosts.find(h => h.id === 'herdr-core')?.launchMode, 'exec')
@@ -108,6 +114,7 @@ describe('normalizeConfig', () => {
 
   test('rejects invalid decisionMode, readinessWindowMs, preferredHost, duplicate ids, bad regexes, and malformed discover specs', () => {
     assert.throws(() => validateDecisionMode('silent'), /decisionMode/)
+    assert.throws(() => validateShareWindowContext('yes'), /shareWindowContext/)
     assert.throws(() => validateReadinessWindowMs(100), /readinessWindowMs/)
     assert.throws(() => validateReadinessWindowMs(60_000), /readinessWindowMs/)
     assert.throws(() => validateReadinessWindowMs(1234.5), /readinessWindowMs/)
