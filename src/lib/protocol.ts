@@ -57,6 +57,8 @@ export interface RecommendedPlacement {
   readonly space?: string
   /** Existing tab id inside the chosen space, or `'new'` to open in a new tab. */
   readonly tab?: string
+  /** Brief explanation shown on the launch card when suggested by the agent. */
+  readonly reason?: string
 }
 
 export interface HostPresentationSpaces {
@@ -92,6 +94,14 @@ export type LaunchDecision =
     }
   | {
       readonly proposalId: string
+      readonly action: 'suggest_placement'
+      readonly name: string
+      readonly hostId: string
+      readonly command: string
+      readonly cwd: string
+    }
+  | {
+      readonly proposalId: string
       readonly action: 'cancel'
       readonly reason?: string
     }
@@ -104,7 +114,6 @@ export interface RuntimeSettings {
   readonly decisionMode: DecisionMode
   readonly preferredHost: string
   readonly readinessWindowMs: number
-  readonly shareWindowContext: boolean
 }
 
 export interface HostStatusItem {

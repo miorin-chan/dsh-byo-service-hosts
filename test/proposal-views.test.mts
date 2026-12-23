@@ -176,6 +176,27 @@ test('drawer placement selects let the user pick another space and an existing t
   }])
 })
 
+test('drawer suggest button submits suggest_placement only on trusted click', async t => {
+  const f = await fixture(t)
+  await f.open('a')
+  await edit('select', 'custom')
+  await act(async () => delay(145))
+  await click('[data-placement-action="suggest"]')
+  assert.deepEqual(f.decisions, [])
+  await edit(name, 'api')
+  await edit(cwd, 'apps/api')
+  await act(async () => delay(145))
+  await act(async () => handlers.get('让智能体推荐')(trusted))
+  assert.deepEqual(f.decisions, [{
+    proposalId: 'a',
+    action: 'suggest_placement',
+    name: 'api',
+    hostId: 'custom',
+    command: 'npm run a',
+    cwd: 'apps/api',
+  }])
+})
+
 test('trusted decisions target the selected proposal only, failed edits retry and concurrent submissions lock both views', async t => {
   const f = await fixture(t)
   await f.open('a'); await edit(name, 'app'); await edit('select', 'custom'); await edit(command, 'cmd'); await edit(cwd, 'src')

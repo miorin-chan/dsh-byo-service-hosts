@@ -498,10 +498,48 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     }])
     await act(async () => { renderer.unmount() })
 
-    // Pre-selects agent recommendedPlacement without extra clicks.
+    // Clicking "Ask agent to suggest" submits edited draft without placement.
+    const suggestSubmitted: LaunchDecision[] = []
+    const suggestPending = new plugin.PendingServiceLaunch(proposal, async decision => {
+      suggestSubmitted.push(decision)
+      return { ok: true }
+    })
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(plugin.ServiceLaunchComposer, {
+          matched: suggestPending,
+          t: tStub,
+          requestPlacementPreview: async () => preview,
+        }),
+      )
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const suggestInputs = renderer.root.findAllByType('input')
+    await act(async () => {
+      suggestInputs[0]!.props.onChange({ target: { value: 'api' } })
+      suggestInputs[1]!.props.onChange({ target: { value: 'apps/api' } })
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const suggestBtn = renderer.root.find(node => node.type === 'button' && node.props['data-placement-action'] === 'suggest')
+    await act(async () => { suggestBtn.props.onClick() })
+    assert.deepEqual(suggestSubmitted, [{
+      proposalId: 'p-place',
+      action: 'suggest_placement',
+      name: 'api',
+      hostId: 'herdr-core',
+      command: 'pnpm dev',
+      cwd: 'apps/api',
+    }])
+    await act(async () => { renderer.unmount() })
+
+    // Pre-selects agent recommendedPlacement, shows reason, hides suggest button, and confirms with it.
     const recommendedSubmitted: LaunchDecision[] = []
     const recommendedPending = new plugin.PendingServiceLaunch(
-      { ...proposal, proposalId: 'p-rec', recommendedPlacement: { space: 'sp-other', tab: 'tab-other' } },
+      {
+        ...proposal,
+        proposalId: 'p-rec',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other', reason: 'Matches dev logs' },
+      },
       async decision => {
         recommendedSubmitted.push(decision)
         return { ok: true }
@@ -517,6 +555,12 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       )
     })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+    const recRendered = JSON.stringify(renderer.toJSON()).replaceAll('\\"', '"')
+    assert.match(recRendered, /placementSuggestedWithReason:\{"reason":"Matches dev logs"\}/)
+    assert.equal(
+      renderer.root.findAll(node => node.type === 'button' && node.props['data-placement-action'] === 'suggest').length,
+      0,
+    )
     const recLaunchBtn = renderer.root.find(node => node.type === 'button' && node.props.variant === 'primary')
     await act(async () => { recLaunchBtn.props.onClick() })
     assert.deepEqual(recommendedSubmitted[0]?.action === 'confirm' ? recommendedSubmitted[0].placement : undefined, {
@@ -540,7 +584,6 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       decisionMode: 'ask',
       preferredHost: '',
       readinessWindowMs: 4000,
-      shareWindowContext: false,
     }
     const hosts: HostStatusItem[] = [{
       id: 'tmux',
@@ -585,12 +628,6 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       readinessInput.props.onBlur()
     })
     assert.deepEqual(patches[2], { readinessWindowMs: 2500 })
-
-    const shareSwitch = renderer.root.find(node => node.type === 'button' && node.props.role === 'switch')
-    await act(async () => {
-      shareSwitch.props.onClick()
-    })
-    assert.deepEqual(patches[3], { shareWindowContext: true })
 
     await act(async () => { renderer.unmount() })
   })

@@ -24,7 +24,6 @@ import type {
   PlacementPreview,
   PlacementSelection,
   PlacementSpaceOption,
-  RecommendedPlacement,
 } from './protocol.js'
 import {
   canonicalizePath,
@@ -411,52 +410,6 @@ export async function resolvePresentationPreview(
       newTab,
     },
   }
-}
-
-/** Resolve an agent-suggested placement against a live preview, matching client pre-selection rules. */
-export function resolveRecommendedPlacement(
-  preview: PlacementPreview,
-  recommended: RecommendedPlacement,
-): PlacementSelection {
-  let spaceMode: 'existing' | 'new' = preview.space.mode
-  let spaceId = preview.space.id
-  let spaceOption = preview.space.mode === 'existing'
-    ? preview.options.spaces.find(space => space.id === preview.space.id)
-    : undefined
-
-  if (recommended.space === 'new') {
-    spaceMode = 'new'
-    spaceId = preview.options.newSpace.id
-    spaceOption = undefined
-  } else if (recommended.space !== undefined) {
-    const foundSpace = preview.options.spaces.find(space => space.id === recommended.space)
-    if (foundSpace !== undefined) {
-      spaceMode = 'existing'
-      spaceId = foundSpace.id
-      spaceOption = foundSpace
-    }
-  }
-
-  let tabMode: 'existing' | 'new' = 'new'
-  let tabId = preview.options.newTab.id
-  if (spaceMode === 'existing' && spaceOption !== undefined) {
-    if (spaceId === preview.space.id && preview.tab.mode === 'existing') {
-      tabMode = 'existing'
-      tabId = preview.tab.id
-    }
-    if (recommended.tab === 'new') {
-      tabMode = 'new'
-      tabId = preview.options.newTab.id
-    } else if (recommended.tab !== undefined) {
-      const foundTab = spaceOption.tabs.find(tab => tab.id === recommended.tab)
-      if (foundTab !== undefined) {
-        tabMode = 'existing'
-        tabId = foundTab.id
-      }
-    }
-  }
-
-  return { spaceMode, spaceId, tabMode, tabId }
 }
 
 export function applyPlacementSelection(

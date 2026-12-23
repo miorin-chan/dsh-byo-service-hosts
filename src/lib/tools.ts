@@ -77,13 +77,19 @@ function optionalRecommendedPlacement(value: unknown): RecommendedPlacement | un
   if (!isRecord(value)) throw new Error('recommendedPlacement must be an object')
   const space = optionalNonEmptyString(value.space, 'recommendedPlacement.space')
   const tab = optionalNonEmptyString(value.tab, 'recommendedPlacement.tab')
+  const rawReason = optionalNonEmptyString(value.reason, 'recommendedPlacement.reason')
+  const reason = rawReason === undefined ? undefined : rawReason.replace(/\s+/gu, ' ').slice(0, 200)
   if (space === 'new' && tab !== undefined && tab !== 'new') {
     throw new Error('recommendedPlacement.tab cannot target an existing tab when space is "new"')
   }
-  if (space === undefined && tab === undefined) return undefined
+  if (space === undefined && tab === undefined) {
+    if (reason !== undefined) throw new Error('recommendedPlacement must specify space or tab')
+    return undefined
+  }
   return {
     ...(space === undefined ? {} : { space }),
     ...(tab === undefined ? {} : { tab }),
+    ...(reason === undefined ? {} : { reason }),
   }
 }
 
@@ -127,11 +133,7 @@ function renderListResult(value: WorkspaceListResult): ContentBlock[] {
   }
 
   if (value.discovered.length > 0) {
-    lines.push(
-      value.windowContextShared
-        ? 'Active unmanaged sessions/tabs/panes (all workspaces):'
-        : 'Active unmanaged sessions/tabs in this workspace:',
-    )
+    lines.push('Active unmanaged sessions/tabs in this workspace:')
     for (const entry of value.discovered) {
       const details = [
         entry.container ? `container=${entry.container}` : undefined,
@@ -142,36 +144,7 @@ function renderListResult(value: WorkspaceListResult): ContentBlock[] {
       lines.push(`- [${entry.hostId}] ${entry.label} (handle=${entry.handle})${details ? ` | ${details}` : ''}`)
     }
   } else {
-    lines.push(
-      value.windowContextShared
-        ? 'Active unmanaged sessions/tabs/panes (all workspaces): none.'
-        : 'Active unmanaged sessions/tabs in this workspace: none.',
-    )
-  }
-
-  if (value.presentations !== undefined && value.presentations.length > 0) {
-    lines.push('Presentation spaces and tabs (for recommendedPlacement in service_ensure):')
-    for (const pres of value.presentations) {
-      if (!pres.appAvailable) {
-        lines.push(`- [${pres.hostId} / ${pres.surfaceLabel}] not connected (will open in a new space)`)
-        continue
-      }
-      lines.push(`- [${pres.hostId} / ${pres.surfaceLabel}]`)
-      if (pres.spaces.length === 0) {
-        lines.push('  (no existing local spaces)')
-        continue
-      }
-      for (const space of pres.spaces) {
-        const meta = [
-          space.name ? `name=${space.name}` : undefined,
-          space.folder ? `folder=${space.folder}` : undefined,
-        ].filter((part): part is string => part !== undefined).join(', ')
-        const tabs = space.tabs.length > 0
-          ? space.tabs.map(tab => (tab.name ? `${tab.id} (${tab.name})` : tab.id)).join(', ')
-          : 'none'
-        lines.push(`  - space ${space.id}${meta ? ` (${meta})` : ''} | tabs: ${tabs}`)
-      }
-    }
+    lines.push('Active unmanaged sessions/tabs in this workspace: none.')
   }
 
   if (value.hiddenOtherWorkspaceCount > 0) {
@@ -203,6 +176,57 @@ function renderEnsureResult(value: EnsureServiceResult): ContentBlock[] {
       type: 'text',
       text: `Service launch for "${value.name}" was cancelled by the user.${detail} Do not launch this long-running server with bash instead.`,
     }]
+  }
+
+  if (value.status === 'needs_placement_suggestion') {
+    const lines: string[] = [
+      `The user asked you to suggest where to open "${value.name}" on ${value.hostLabel} (${value.host}).`,
+      'Current launch draft (preserve these exact values when calling service_ensure again):',
+      `- name: ${value.name}`,
+      `- recommendedHost: ${value.host}`,
+      `- cwd: ${value.cwd}`,
+      `- command: ${value.command}`,
+      ...(value.intent === 'restart' ? ['- restart: true'] : []),
+      '',
+      `Presentation spaces and tabs on ${value.hostLabel} (${value.presentation.surfaceLabel}):`,
+    ]
+    if (!value.presentation.appAvailable) {
+      lines.push(`- ${value.presentation.surfaceLabel} is not connected (will open in a new space).`)
+    } else if (value.presentation.spaces.length === 0) {
+      lines.push('- (no existing local spaces)')
+    } else {
+      for (const space of value.presentation.spaces) {
+        const meta = [
+          space.name ? `name=${space.name}` : undefined,
+          space.folder ? `folder=${space.folder}` : undefined,
+        ].filter((part): part is string => part !== undefined).join(', ')
+        const tabs = space.tabs.length > 0
+          ? space.tabs.map(tab => (tab.name ? `${tab.id} (${tab.name})` : tab.id)).join(', ')
+          : 'none'
+        lines.push(`- space ${space.id}${meta ? ` (${meta})` : ''} | tabs: ${tabs}`)
+      }
+    }
+    if (value.activeEntries.length > 0) {
+      lines.push('', `Active sessions/tabs/panes on ${value.hostLabel}:`)
+      for (const entry of value.activeEntries) {
+        const details = [
+          entry.container ? `container=${entry.container}` : undefined,
+          entry.command ? `cmd=${entry.command}` : undefined,
+          entry.cwd ? `cwd=${entry.cwd}` : undefined,
+          entry.status ? `status=${entry.status}` : undefined,
+        ].filter((part): part is string => part !== undefined).join(', ')
+        lines.push(`- ${entry.label} (handle=${entry.handle})${details ? ` | ${details}` : ''}`)
+      }
+    } else {
+      lines.push('', `Active sessions/tabs/panes on ${value.hostLabel}: none.`)
+    }
+    lines.push(
+      '',
+      value.intent === 'restart'
+        ? 'Call service_ensure again right away with the same name, recommendedHost, cwd, command, restart: true, and recommendedPlacement ({ space, tab, reason? }).'
+        : 'Call service_ensure again right away with the same name, recommendedHost, cwd, command, and recommendedPlacement ({ space, tab, reason? }).',
+    )
+    return [{ type: 'text', text: lines.join('\n') }]
   }
 
   if (value.status === 'already_running') {
@@ -291,7 +315,7 @@ export function buildSystemPromptGuidance(manager: ServiceManager): string {
     `Enabled service hosts: ${hostSummary || 'none'}.`,
     'Before calling service_ensure, you may call service_list as a minimal read-only probe to inspect managed services,',
     'active unmanaged sessions/tabs already inside this workspace, and live host availability (active/ready/unavailable).',
-    'When window layout sharing is enabled in settings, service_list also exposes all active sessions/panes and presentation spaces/tabs, and service_ensure accepts recommendedPlacement ({ space, tab }) to suggest where to open the service.',
+    'If service_ensure returns needs_placement_suggestion, inspect the returned spaces/tabs for that single host and call service_ensure again with the same launch parameters plus recommendedPlacement ({ space, tab, reason? }).',
     'Every real launch/restart/replace in service_ensure presents a pre-filled Launch Proposal card to the user (unless decisionMode is auto)',
     'so they can review or edit the service name, host, command, and cwd; if the user cancels, respect the cancellation and never fall back to starting the server in bash.',
     'Use service_logs for non-consuming log inspection and service_stop when stopping a managed service.' + sendNote,
@@ -331,8 +355,6 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
           recentlyExited: { type: 'array', items: { type: 'object' } },
           discovered: { type: 'array', items: { type: 'object' } },
           hiddenOtherWorkspaceCount: { type: 'integer' },
-          windowContextShared: { type: 'boolean' },
-          presentations: { type: 'array', items: { type: 'object' } },
           preferences: { type: 'array', items: { type: 'object' } },
           hosts: { type: 'array', items: { type: 'object' } },
         },
@@ -388,7 +410,7 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
         recommendedPlacement: {
           type: 'object',
           additionalProperties: false,
-          description: 'Suggested space and tab when window layout sharing is enabled in settings.',
+          description: 'Suggested space and tab for a follow-up call after service_ensure returns needs_placement_suggestion.',
           properties: {
             space: {
               type: 'string',
@@ -397,6 +419,10 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
             tab: {
               type: 'string',
               description: 'Existing tab id inside the chosen space, or "new" for a new tab.',
+            },
+            reason: {
+              type: 'string',
+              description: 'Brief one-line reason shown on the launch proposal card.',
             },
           },
         },
@@ -421,8 +447,12 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
         type: 'object',
         required: ['status', 'name'],
         properties: {
-          status: { type: 'string', enum: ['already_running', 'started', 'failed', 'cancelled'] },
+          status: {
+            type: 'string',
+            enum: ['already_running', 'started', 'failed', 'needs_placement_suggestion', 'cancelled'],
+          },
           readiness: { type: 'string', enum: ['matched', 'alive_after_window'] },
+          intent: { type: 'string', enum: ['start', 'restart', 'replace'] },
           name: { type: 'string' },
           host: { type: 'string' },
           hostLabel: { type: 'string' },
@@ -436,6 +466,8 @@ export function createTools(deps: ToolsDeps): readonly ToolDefinition[] {
           message: { type: 'string' },
           reason: { type: 'string' },
           modifiedByUser: { type: 'boolean' },
+          presentation: { type: 'object' },
+          activeEntries: { type: 'array', items: { type: 'object' } },
         },
       },
       render: (_args: unknown, value: unknown): ContentBlock[] => renderEnsureResult(value as EnsureServiceResult),

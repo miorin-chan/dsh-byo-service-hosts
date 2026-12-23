@@ -213,15 +213,9 @@ describe('Host plugin entry', () => {
       }))
       assert.equal(badPost.status, 400)
 
-      const badShare = await host.routes.get(SETTINGS_PATH)!.fetch(new Request(`http://localhost${SETTINGS_PATH}`, {
-        method: 'POST',
-        body: JSON.stringify({ shareWindowContext: 'yes' }),
-      }))
-      assert.equal(badShare.status, 400)
-
       const goodPost = await host.routes.get(SETTINGS_PATH)!.fetch(new Request(`http://localhost${SETTINGS_PATH}`, {
         method: 'POST',
-        body: JSON.stringify({ decisionMode: 'auto', preferredHost: 'tmux', readinessWindowMs: 2500, shareWindowContext: true }),
+        body: JSON.stringify({ decisionMode: 'auto', preferredHost: 'tmux', readinessWindowMs: 2500 }),
       }))
       assert.equal(goodPost.status, 200)
 
@@ -234,13 +228,12 @@ describe('Host plugin entry', () => {
       )
       assert.equal(badPreview.status, 400)
       const goodJson = await goodPost.json() as {
-        settings: { decisionMode: string; preferredHost: string; readinessWindowMs: number; shareWindowContext: boolean }
+        settings: { decisionMode: string; preferredHost: string; readinessWindowMs: number }
       }
       assert.deepEqual(goodJson.settings, {
         decisionMode: 'auto',
         preferredHost: 'tmux',
         readinessWindowMs: 2500,
-        shareWindowContext: true,
       })
 
       // Teardown cleans up registrations without killing external services

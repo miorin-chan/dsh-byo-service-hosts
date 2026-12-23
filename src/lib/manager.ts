@@ -9,7 +9,6 @@ import type { ByoServiceHostsConfig, HostProfile } from './config.js'
 import {
   validateDecisionMode,
   validateReadinessWindowMs,
-  validateShareWindowContext,
 } from './config.js'
 import {
   applyPlacementSelection,
@@ -19,7 +18,6 @@ import {
   probeService,
   readServiceLogs,
   resolvePresentationPreview,
-  resolveRecommendedPlacement,
   sendServiceInput,
   spawnService,
   stopServiceSlot,
@@ -38,7 +36,6 @@ import {
   type LaunchIntent,
   type LaunchProposal,
   type PlacementPreview,
-  type PlacementSelection,
   type RecommendedPlacement,
   type RuntimeSettings,
 } from './protocol.js'
@@ -82,8 +79,6 @@ export interface WorkspaceListResult {
   readonly recentlyExited: readonly ExitedServiceView[]
   readonly discovered: readonly DiscoveredEntry[]
   readonly hiddenOtherWorkspaceCount: number
-  readonly windowContextShared?: boolean
-  readonly presentations?: readonly HostPresentationSpaces[]
   readonly preferences?: readonly ServicePreference[]
   readonly hosts: readonly HostStatusItem[]
 }
@@ -138,6 +133,17 @@ export type EnsureServiceResult =
       readonly exitCode?: number
       readonly logs: string
       readonly message: string
+    }
+  | {
+      readonly status: 'needs_placement_suggestion'
+      readonly intent: LaunchIntent
+      readonly name: string
+      readonly host: string
+      readonly hostLabel: string
+      readonly command: string
+      readonly cwd: string
+      readonly presentation: HostPresentationSpaces
+      readonly activeEntries: readonly DiscoveredEntry[]
     }
   | {
       readonly status: 'cancelled'
@@ -200,6 +206,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export class ServiceManager {
   private readonly locks = new Map<string, Promise<unknown>>()
+  private readonly placementGrants = new Map<string, string>()
   private readonly pollIntervalMs: number
   private readonly sendSettleMs: number
   private readonly now: () => number
@@ -242,7 +249,6 @@ export class ServiceManager {
       decisionMode: override.decisionMode ?? this.baseConfig.decisionMode,
       preferredHost: validPreferred,
       readinessWindowMs: override.readinessWindowMs ?? this.baseConfig.readinessWindowMs,
-      shareWindowContext: override.shareWindowContext ?? this.baseConfig.shareWindowContext,
     }
   }
 
@@ -251,9 +257,6 @@ export class ServiceManager {
       ...(patch.decisionMode === undefined ? {} : { decisionMode: validateDecisionMode(patch.decisionMode) }),
       ...(patch.readinessWindowMs === undefined ? {} : { readinessWindowMs: validateReadinessWindowMs(patch.readinessWindowMs) }),
       ...(patch.preferredHost === undefined ? {} : { preferredHost: this.validatePreferredHost(patch.preferredHost) }),
-      ...(patch.shareWindowContext === undefined
-        ? {}
-        : { shareWindowContext: validateShareWindowContext(patch.shareWindowContext) }),
     }
     await this.store.saveSettingsOverride(validated)
     return this.getEffectiveSettings()
@@ -422,7 +425,6 @@ export class ServiceManager {
       await this.store.saveWorkspace(wsKey, { ...record, leases: survivingLeases })
     }
 
-    const { shareWindowContext } = this.getEffectiveSettings()
     const enabledById = new Map(this.getEnabledHosts().map(h => [h.id, h]))
     const discoveredBatches = await Promise.all(hosts.map(async hostStatus => {
       const profile = enabledById.get(hostStatus.id)
@@ -434,23 +436,11 @@ export class ServiceManager {
     let hiddenOtherWorkspaceCount = 0
     for (const entry of discoveredBatches.flat()) {
       if (this.matchesManagedLease(entry, running)) continue
-      if (shareWindowContext || isWithinWorkspace(entry.cwd, workspaceReal)) {
+      if (isWithinWorkspace(entry.cwd, workspaceReal)) {
         discovered.push(entry)
       } else {
         hiddenOtherWorkspaceCount += 1
       }
-    }
-
-    let presentations: HostPresentationSpaces[] | undefined
-    if (shareWindowContext) {
-      const batch = await Promise.all(hosts.map(async hostStatus => {
-        const profile = enabledById.get(hostStatus.id)
-        if (profile === undefined || !hostStatus.available || profile.presentation === undefined) {
-          return undefined
-        }
-        return discoverPresentationSpaces(this.runner, profile, workspaceReal, options.signal)
-      }))
-      presentations = batch.filter((item): item is HostPresentationSpaces => item !== undefined)
     }
 
     running.sort((a, b) => a.name.localeCompare(b.name))
@@ -462,7 +452,6 @@ export class ServiceManager {
       recentlyExited,
       discovered,
       hiddenOtherWorkspaceCount,
-      ...(shareWindowContext ? { windowContextShared: true, presentations } : {}),
       ...(options.includePreferences === false ? {} : { preferences: Object.values(record.preferences) }),
       hosts,
     }
@@ -488,6 +477,7 @@ export class ServiceManager {
 
   private async buildLaunchProposal(
     workspaceReal: string,
+    wsKey: string,
     sessionId: string,
     record: WorkspaceRecord,
     call: EnsureServiceInput,
@@ -514,6 +504,11 @@ export class ServiceManager {
       ...item,
       recommended: recommendedHostId !== undefined && item.id === recommendedHostId,
     }))
+    const grantKey = `${sessionId}:${wsKey}`
+    const includeRecommendedPlacement = settings.decisionMode === 'ask'
+      && call.recommendedPlacement !== undefined
+      && recommendedHostId !== undefined
+      && this.placementGrants.get(grantKey) === recommendedHostId
 
     return {
       proposalId: randomUUID(),
@@ -524,9 +519,7 @@ export class ServiceManager {
       ...(recommendedHostId === undefined ? {} : { recommendedHostId }),
       recommendedCommand,
       recommendedCwd: normalizedSubpath,
-      ...(settings.shareWindowContext && call.recommendedPlacement !== undefined
-        ? { recommendedPlacement: call.recommendedPlacement }
-        : {}),
+      ...(includeRecommendedPlacement ? { recommendedPlacement: call.recommendedPlacement } : {}),
       candidates,
       createdAt: this.now(),
     }
@@ -606,6 +599,7 @@ export class ServiceManager {
 
     const proposal = await this.buildLaunchProposal(
       workspaceReal,
+      wsKey,
       sessionId,
       preCheck.record,
       call,
@@ -613,6 +607,7 @@ export class ServiceManager {
       options.signal,
     )
     const settings = this.getEffectiveSettings()
+    const grantKey = `${sessionId}:${wsKey}`
 
     let decision: LaunchDecision
     if (settings.decisionMode === 'auto') {
@@ -622,19 +617,6 @@ export class ServiceManager {
           .join('; ')
         throw new Error(`no available service host found (${summary || 'no enabled hosts'})`)
       }
-      let placement: PlacementSelection | undefined
-      if (proposal.recommendedPlacement !== undefined) {
-        const preview = await this.previewPlacement(
-          workspaceReal,
-          proposal.recommendedHostId,
-          proposal.recommendedName,
-          proposal.recommendedCwd,
-          options.signal,
-        )
-        if (preview !== undefined) {
-          placement = resolveRecommendedPlacement(preview, proposal.recommendedPlacement)
-        }
-      }
       decision = {
         proposalId: proposal.proposalId,
         action: 'confirm',
@@ -642,7 +624,6 @@ export class ServiceManager {
         hostId: proposal.recommendedHostId,
         command: proposal.recommendedCommand,
         cwd: proposal.recommendedCwd,
-        ...(placement === undefined ? {} : { placement }),
       }
     } else {
       if (options.isApprovalNever?.() === true) {
@@ -650,16 +631,74 @@ export class ServiceManager {
           'Session approval policy is "never"; cannot prompt for service launch scheme while decisionMode is "ask".',
         )
       }
-      decision = await this.broker.request(proposal, options.signal)
+      try {
+        decision = await this.broker.request(proposal, options.signal)
+      } catch (error) {
+        this.placementGrants.delete(grantKey)
+        throw error
+      }
     }
 
     if (decision.action === 'cancel') {
+      this.placementGrants.delete(grantKey)
       return {
         status: 'cancelled',
         name: call.name,
         ...(decision.reason === undefined ? {} : { reason: decision.reason }),
       }
     }
+
+    if (decision.action === 'suggest_placement') {
+      if (!isValidServiceName(decision.name)) {
+        throw new Error(`service name "${decision.name}" must match /^[a-z][a-z0-9-]{0,31}$/`)
+      }
+      const suggestProfile = this.getProfile(decision.hostId)
+      if (suggestProfile === undefined || !suggestProfile.enabled) {
+        throw new Error(`service host "${decision.hostId}" is not configured or enabled`)
+      }
+      const suggestCandidate = proposal.candidates.find(c => c.id === decision.hostId)
+      if (suggestCandidate !== undefined && !suggestCandidate.available) {
+        throw new Error(
+          `service host "${suggestProfile.label}" is unavailable: ${suggestCandidate.unavailableReason ?? 'not ready'}`,
+        )
+      }
+      if (suggestProfile.presentation === undefined) {
+        throw new Error(`service host "${suggestProfile.label}" does not support placement suggestions`)
+      }
+      const draftCommand = decision.command.trim()
+      if (draftCommand === '') throw new Error('command must be a non-empty string')
+      const { normalizedSubpath: draftSubpath } = resolveWorkspaceSubpath(workspaceReal, decision.cwd)
+      const presentation = await discoverPresentationSpaces(
+        this.runner,
+        suggestProfile,
+        workspaceReal,
+        options.signal,
+      )
+      if (presentation === undefined) {
+        throw new Error(`service host "${suggestProfile.label}" does not support placement suggestions`)
+      }
+      const availability = suggestCandidate?.availability ?? 'ready'
+      const activeEntries = await discoverEntries(
+        this.runner,
+        suggestProfile,
+        availability,
+        options.signal,
+      )
+      this.placementGrants.set(grantKey, suggestProfile.id)
+      return {
+        status: 'needs_placement_suggestion',
+        intent: proposal.intent,
+        name: decision.name,
+        host: suggestProfile.id,
+        hostLabel: suggestProfile.label,
+        command: draftCommand,
+        cwd: draftSubpath,
+        presentation,
+        activeEntries,
+      }
+    }
+
+    this.placementGrants.delete(grantKey)
 
     if (!isValidServiceName(decision.name)) {
       throw new Error(`confirmed service name "${decision.name}" must match /^[a-z][a-z0-9-]{0,31}$/`)

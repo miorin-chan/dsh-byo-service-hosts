@@ -52,7 +52,7 @@ export function parseDecisionPayload(raw: unknown): LaunchDecision {
     const reason = typeof raw.reason === 'string' && raw.reason.trim() !== '' ? raw.reason.trim() : undefined
     return { proposalId, action: 'cancel', ...(reason === undefined ? {} : { reason }) }
   }
-  if (raw.action === 'confirm') {
+  if (raw.action === 'confirm' || raw.action === 'suggest_placement') {
     if (typeof raw.name !== 'string' || !isValidServiceName(raw.name.trim())) {
       throw new Error('name must match /^[a-z][a-z0-9-]{0,31}$/')
     }
@@ -63,6 +63,16 @@ export function parseDecisionPayload(raw: unknown): LaunchDecision {
       throw new Error('command must be a non-empty string')
     }
     const cwd = typeof raw.cwd === 'string' && raw.cwd.trim() !== '' ? raw.cwd.trim() : '.'
+    if (raw.action === 'suggest_placement') {
+      return {
+        proposalId,
+        action: 'suggest_placement',
+        name: raw.name.trim(),
+        hostId: raw.hostId.trim(),
+        command: raw.command.trim(),
+        cwd,
+      }
+    }
     let placement: PlacementSelection | undefined
     if (raw.placement !== undefined && raw.placement !== null) {
       if (!isRecord(raw.placement)) throw new Error('placement must be an object')
@@ -96,7 +106,7 @@ export function parseDecisionPayload(raw: unknown): LaunchDecision {
       ...(placement === undefined ? {} : { placement }),
     }
   }
-  throw new Error('action must be "confirm" or "cancel"')
+  throw new Error('action must be "confirm", "suggest_placement", or "cancel"')
 }
 
 export class LaunchProposalBroker {
@@ -178,7 +188,7 @@ export class LaunchProposalBroker {
     if (entry === undefined) {
       return { ok: false, error: `proposal "${decision.proposalId}" is no longer pending` }
     }
-    if (decision.action === 'confirm') {
+    if (decision.action === 'confirm' || decision.action === 'suggest_placement') {
       const candidate = entry.proposal.candidates.find(item => item.id === decision.hostId)
       if (candidate === undefined) {
         return { ok: false, error: `unknown service host "${decision.hostId}"` }
@@ -187,6 +197,12 @@ export class LaunchProposalBroker {
         return {
           ok: false,
           error: `service host "${candidate.label}" is unavailable: ${candidate.unavailableReason ?? 'not ready'}`,
+        }
+      }
+      if (decision.action === 'suggest_placement' && candidate.surfaceLabel === undefined) {
+        return {
+          ok: false,
+          error: `service host "${candidate.label}" does not support placement suggestions`,
         }
       }
     }

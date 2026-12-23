@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { normalizeConfig } from '../lib/config.js'
 import type { CommandExecutionResult, SubprocessRunner } from '../lib/driver.js'
 import { ServiceManager } from '../lib/manager.js'
-import { BUILTIN_PRESETS, HERDR_CORE_PRESET } from '../lib/presets.js'
+import { BUILTIN_PRESETS, HERDR_CORE_PRESET, TMUX_PRESET } from '../lib/presets.js'
 import type { LaunchDecision, LaunchProposal } from '../lib/protocol.js'
 import { ServiceStore } from '../lib/store.js'
 import { createTools } from '../lib/tools.js'
@@ -288,16 +288,19 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
     }
   })
 
-  test('shareWindowContext exposes cross-workspace entries and presentation spaces and honors recommendedPlacement', async () => {
-    const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-share-'))
-    const otherWs = mkdtempSync(join(tmpdir(), 'dsh-bsh-share-other-'))
+  test('on-demand placement suggestion queries only the selected host and gates recommendedPlacement with a one-shot grant', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-suggest-'))
+    const otherWs = mkdtempSync(join(tmpdir(), 'dsh-bsh-suggest-other-'))
     try {
       const canonWs = realpathSync(ws)
       const canonOther = realpathSync(otherWs)
       const spawnArgvs: Array<readonly string[]> = []
+      let tmuxListPanesCalls = 0
       const runner: SubprocessRunner = {
         async resolveExecutable(program) {
-          return program === 'hc' ? '/usr/local/bin/hc' : undefined
+          if (program === 'hc') return '/usr/local/bin/hc'
+          if (program === 'tmux') return '/opt/homebrew/bin/tmux'
+          return undefined
         },
         async run(spec): Promise<CommandExecutionResult> {
           const argv = spec.argv
@@ -314,6 +317,12 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
               }),
               stderr: '',
             }
+          }
+          if (argv[0] === 'tmux' && argv[1] === '-V') return { exitCode: 0, stdout: 'tmux 3.8\n', stderr: '' }
+          if (argv[0] === 'tmux' && argv[1] === 'list-sessions') return { exitCode: 0, stdout: 'dev: 1 windows\n', stderr: '' }
+          if (argv[0] === 'tmux' && argv[1] === 'list-panes' && argv[2] === '-a') {
+            tmuxListPanesCalls += 1
+            return { exitCode: 0, stdout: `dev:0.0\tdev\tdev\t${canonOther}\tzsh\trunning\n`, stderr: '' }
           }
           if (argv[0] === 'herdr-app' && argv[1] === 'ls') {
             return {
@@ -339,58 +348,109 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
         },
       }
 
-      const cfg = normalizeConfig({ decisionMode: 'ask', readinessWindowMs: 500 }, [HERDR_CORE_PRESET])
-      let seenProposal: LaunchProposal | undefined
+      const cfg = normalizeConfig({ decisionMode: 'ask', readinessWindowMs: 500 }, [HERDR_CORE_PRESET, TMUX_PRESET])
+      const seenProposals: LaunchProposal[] = []
+      let nextDecision!: (proposal: LaunchProposal) => LaunchDecision
       const manager = new ServiceManager(
         cfg,
         runner,
         new ServiceStore(),
         {
           async request(proposal) {
-            seenProposal = proposal
-            return { proposalId: proposal.proposalId, action: 'cancel' }
+            seenProposals.push(proposal)
+            return nextDecision(proposal)
           },
         },
         { pollIntervalMs: 10, sendSettleMs: 5 },
       )
 
-      // Default off: hides other-workspace entries, omits presentations, ignores recommendedPlacement.
-      const hidden = await manager.listWorkspace(canonWs)
-      assert.equal(hidden.discovered.length, 1)
-      assert.equal(hidden.hiddenOtherWorkspaceCount, 1)
-      assert.equal(hidden.presentations, undefined)
+      // 1. listWorkspace always filters out other-workspace entries.
+      const listed = await manager.listWorkspace(canonWs)
+      assert.equal(listed.discovered.length, 1)
+      assert.equal(listed.discovered[0]?.handle, 't1')
+      assert.equal(listed.hiddenOtherWorkspaceCount, 2)
+      assert.equal('presentations' in listed, false)
+
+      // 2. Cold ensureService ignores unrequested recommendedPlacement in ask mode.
+      nextDecision = p => ({ proposalId: p.proposalId, action: 'cancel' })
       await manager.ensureService(canonWs, 's1', {
         name: 'web',
         command: 'pnpm dev',
-        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
+        recommendedHost: 'herdr-core',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other', reason: 'ignored' },
       })
-      assert.equal(seenProposal?.recommendedPlacement, undefined)
+      assert.equal(seenProposals.at(-1)?.recommendedPlacement, undefined)
 
-      // Opt-in on: exposes all entries + spaces/tabs, forwards in ask mode, applies in auto mode.
-      await manager.updateSettings({ shareWindowContext: true })
-      const shared = await manager.listWorkspace(canonWs)
-      assert.equal(shared.windowContextShared, true)
-      assert.equal(shared.discovered.length, 2)
-      assert.equal(shared.hiddenOtherWorkspaceCount, 0)
-      assert.equal(shared.presentations?.[0]?.spaces.length, 2)
-
-      await manager.ensureService(canonWs, 's1', {
-        name: 'web',
-        command: 'pnpm dev',
-        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
-      })
-      assert.deepEqual(seenProposal?.recommendedPlacement, { space: 'sp-other', tab: 'tab-other' })
-
+      // Also ignored in auto mode.
       await manager.updateSettings({ decisionMode: 'auto' })
-      const started = await manager.ensureService(canonWs, 's1', {
-        name: 'web',
+      const autoStarted = await manager.ensureService(canonWs, 's1', {
+        name: 'auto-svc',
         command: 'pnpm dev',
+        recommendedHost: 'herdr-core',
         recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
       })
-      assert.equal(started.status, 'started')
-      assert.deepEqual(spawnArgvs[0]?.slice(10, 14), ['herdr.space=sp-other', '--label', 'herdr.tab=tab-other', '--'])
+      assert.equal(autoStarted.status, 'started')
+      assert.notEqual(spawnArgvs[0]?.[10], 'herdr.space=sp-other')
+      await manager.updateSettings({ decisionMode: 'ask' })
 
-      // Tool rejects existing tab inside a new space.
+      // 3. suggest_placement queries ONLY herdr-core (never tmux list-panes -a) and echoes edited draft + intent.
+      const tmuxCallsBefore = tmuxListPanesCalls
+      nextDecision = p => ({
+        proposalId: p.proposalId,
+        action: 'suggest_placement',
+        name: 'api',
+        hostId: 'herdr-core',
+        command: 'pnpm dev --port 4001',
+        cwd: '.',
+      })
+      const suggestionRequest = await manager.ensureService(canonWs, 's1', {
+        name: 'web',
+        command: 'pnpm dev',
+      })
+      assert.equal(tmuxListPanesCalls, tmuxCallsBefore)
+      assert.equal(suggestionRequest.status, 'needs_placement_suggestion')
+      if (suggestionRequest.status === 'needs_placement_suggestion') {
+        assert.equal(suggestionRequest.intent, 'start')
+        assert.equal(suggestionRequest.name, 'api')
+        assert.equal(suggestionRequest.host, 'herdr-core')
+        assert.equal(suggestionRequest.command, 'pnpm dev --port 4001')
+        assert.equal(suggestionRequest.presentation.spaces.length, 2)
+        assert.equal(suggestionRequest.activeEntries.length, 2)
+        assert.ok(suggestionRequest.activeEntries.every(entry => entry.hostId === 'herdr-core'))
+      }
+
+      // 4. Follow-up call attaches recommendedPlacement; confirm consumes the one-shot grant.
+      nextDecision = p => ({
+        proposalId: p.proposalId,
+        action: 'confirm',
+        name: p.recommendedName,
+        hostId: 'herdr-core',
+        command: p.recommendedCommand,
+        cwd: p.recommendedCwd,
+      })
+      const followedUp = await manager.ensureService(canonWs, 's1', {
+        name: 'api',
+        command: 'pnpm dev --port 4001',
+        recommendedHost: 'herdr-core',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other', reason: 'Matches dev logs' },
+      })
+      assert.equal(followedUp.status, 'started')
+      assert.deepEqual(seenProposals.at(-1)?.recommendedPlacement, {
+        space: 'sp-other',
+        tab: 'tab-other',
+        reason: 'Matches dev logs',
+      })
+
+      nextDecision = p => ({ proposalId: p.proposalId, action: 'cancel' })
+      await manager.ensureService(canonWs, 's1', {
+        name: 'other',
+        command: 'pnpm dev',
+        recommendedHost: 'herdr-core',
+        recommendedPlacement: { space: 'sp-other', tab: 'tab-other' },
+      })
+      assert.equal(seenProposals.at(-1)?.recommendedPlacement, undefined)
+
+      // 5. Tool schema rejects invalid placement combinations.
       const tools = createTools({
         manager,
         workingDirectory: { ensure: async () => canonWs, host: () => undefined },
@@ -400,10 +460,17 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
       }
       await assert.rejects(
         () => ensureTool.execute(
-          { name: 'api', command: 'node index.js', recommendedPlacement: { space: 'new', tab: 'tab-1' } },
+          { name: 'bad-one', command: 'node index.js', recommendedPlacement: { space: 'new', tab: 'tab-1' } },
           { agent: { session: { id: 's1' } }, signal: new AbortController().signal },
         ),
         /cannot target an existing tab when space is "new"/,
+      )
+      await assert.rejects(
+        () => ensureTool.execute(
+          { name: 'bad-two', command: 'node index.js', recommendedPlacement: { reason: 'only reason' } },
+          { agent: { session: { id: 's1' } }, signal: new AbortController().signal },
+        ),
+        /must specify space or tab/,
       )
     } finally {
       rmSync(ws, { recursive: true, force: true })

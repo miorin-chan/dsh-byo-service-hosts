@@ -49,6 +49,7 @@ interface Draft {
 
 interface LaunchState extends Draft {
   phase: 'ready' | 'submitting' | 'sent' | 'expired'
+  pendingAction?: LaunchDecision['action']
   error?: string
 }
 
@@ -97,7 +98,7 @@ export class PendingServiceLaunch implements SessionPendingInteractionBase {
   // without claiming success, and keep an externally withdrawn review read-only.
   withdraw() {
     const phase = this.state.phase === 'submitting' || this.state.phase === 'sent' ? 'sent' : 'expired'
-    this.update({ phase, error: undefined })
+    this.update({ phase, pendingAction: undefined, error: undefined })
   }
 
   async decide(
@@ -107,19 +108,38 @@ export class PendingServiceLaunch implements SessionPendingInteractionBase {
   ) {
     if (this.state !== snapshot || snapshot.phase !== 'ready') return
     const { name, selectedHostId: hostId, command, cwd } = snapshot
+    const candidate = this.proposal.candidates.find(c => c.id === hostId)
     if (action === 'confirm' && (!isValidServiceName(name.trim()) || !command.trim()
-      || !this.proposal.candidates.some(c => c.id === hostId && c.available))) return
+      || candidate?.available !== true)) return
+    if (action === 'suggest_placement' && (!isValidServiceName(name.trim()) || !command.trim()
+      || candidate?.available !== true || candidate.surfaceLabel === undefined)) return
     const proposalId = this.proposal.proposalId
-    this.update({ phase: 'submitting', error: undefined })
+    this.update({ phase: 'submitting', pendingAction: action, error: undefined })
     try {
-      const result = await this.submit(action === 'cancel' ? { proposalId, action } : {
-        proposalId, action, name: name.trim(), hostId, command: command.trim(), cwd: cwd.trim() || '.',
-        ...(placement === undefined ? {} : { placement }),
-      })
+      const payload: LaunchDecision = action === 'cancel'
+        ? { proposalId, action }
+        : action === 'suggest_placement'
+          ? { proposalId, action, name: name.trim(), hostId, command: command.trim(), cwd: cwd.trim() || '.' }
+          : {
+              proposalId,
+              action,
+              name: name.trim(),
+              hostId,
+              command: command.trim(),
+              cwd: cwd.trim() || '.',
+              ...(placement === undefined ? {} : { placement }),
+            }
+      const result = await this.submit(payload)
       if (!result.ok) throw new Error(result.error || 'Unknown error')
-      if (this.state.phase === 'submitting') this.update({ phase: 'sent' })
+      if (this.state.phase === 'submitting') this.update({ phase: 'sent', pendingAction: undefined })
     } catch (error) {
-      if (this.state.phase === 'submitting') this.update({ phase: 'ready', error: error instanceof Error ? error.message : String(error) })
+      if (this.state.phase === 'submitting') {
+        this.update({
+          phase: 'ready',
+          pendingAction: undefined,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
   }
 }
@@ -268,11 +288,56 @@ export const LAUNCH_COMPOSER_STYLES = `
   box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l2);
 }
 
+.dsh-bsh-placement-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .dsh-bsh-placement-title {
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-bsh-card .dsh-bsh-placement-suggest {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.diu-panel button.dsh-bsh-placement-suggest {
+  appearance: none;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-s, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.diu-panel button.dsh-bsh-placement-suggest:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3));
+  color: var(--dsw-alias-label-primary);
+}
+
+.diu-panel button.dsh-bsh-placement-suggest:focus-visible {
+  outline: 2px solid var(--dsw-alias-focus-ring, var(--dsw-alias-border-l3));
+  outline-offset: 1px;
+}
+
+.diu-panel button.dsh-bsh-placement-suggest:disabled {
+  opacity: .5;
+  cursor: default;
 }
 
 .dsh-bsh-placement-list {
@@ -565,6 +630,13 @@ export function ServiceLaunchComposer({
   const commandValid = trimmedCommand.length > 0
   const hostValid = selectedHost !== undefined
   const canConfirm = !submitting && nameValid && commandValid && hostValid
+  const hasAgentRecommendation = proposal.recommendedPlacement !== undefined
+    && selectedHostId === proposal.recommendedHostId
+  const canShowSuggest = activePlacement !== undefined
+    && activePlacement.appAvailable
+    && activePlacement.options.spaces.length > 0
+    && !hasAgentRecommendation
+  const canSuggest = canConfirm && canShowSuggest
   const showNameError = !nameValid && name !== proposal.recommendedName
   const showCommandError = !commandValid && command !== proposal.recommendedCommand
   const nameErrorId = `${nameId}-error`
@@ -621,6 +693,7 @@ export function ServiceLaunchComposer({
   }
 
   const handleConfirm = () => matched.decide('confirm', state, placementSelection)
+  const handleSuggestPlacement = () => matched.decide('suggest_placement', state)
   const handleCancel = () => matched.decide('cancel', state)
 
   const newSpaceName = activePlacement?.options.newSpace.name ?? activePlacement?.options.newSpace.id ?? ''
@@ -763,9 +836,44 @@ export function ServiceLaunchComposer({
 
       {activePlacement !== undefined && effectivePlacement !== undefined && (
         <div className="dsh-bsh-placement" data-dsh-byo-service-placement="">
-          <div className="dsh-bsh-placement-title">
-            {t('placementTitle', { surface: activePlacement.surfaceLabel })}
+          <div className="dsh-bsh-placement-header">
+            <div className="dsh-bsh-placement-title">
+              {t('placementTitle', { surface: activePlacement.surfaceLabel })}
+            </div>
+            {canShowSuggest && (
+              panel ? (
+                <button
+                  type="button"
+                  className="dsh-bsh-placement-suggest"
+                  data-placement-action="suggest"
+                  disabled={!canSuggest}
+                  onClick={e => {
+                    if (e.isTrusted && e.detail <= 1) void handleSuggestPlacement()
+                  }}
+                >
+                  {state.pendingAction === 'suggest_placement' ? t('placementSuggesting') : t('placementSuggest')}
+                </button>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="dsh-bsh-placement-suggest"
+                  data-placement-action="suggest"
+                  disabled={!canSuggest}
+                  onClick={() => { void handleSuggestPlacement() }}
+                >
+                  {state.pendingAction === 'suggest_placement' ? t('placementSuggesting') : t('placementSuggest')}
+                </Button>
+              )
+            )}
           </div>
+          {hasAgentRecommendation && (
+            <p className="dsh-bsh-placement-note" data-placement-suggested="">
+              {proposal.recommendedPlacement?.reason
+                ? t('placementSuggestedWithReason', { reason: proposal.recommendedPlacement.reason })
+                : t('placementSuggested')}
+            </p>
+          )}
           <div className="dsh-bsh-placement-list">
             <div className="dsh-bsh-placement-item">
               <label className="dsh-bsh-placement-term" htmlFor={spaceFieldId}>{t('placementSpace')}</label>
@@ -943,7 +1051,7 @@ export function ServiceLaunchComposer({
         }}>{t('cancel')}</button>
         <button type="button" data-primary="" disabled={!canConfirm} onClick={e => {
           if (e.isTrusted && e.detail <= 1) void handleConfirm()
-        }}>{submitting ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}</button>
+        }}>{submitting && state.pendingAction === 'confirm' ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}</button>
       </>}>
       {fields}
     </InteractionPanel>
@@ -969,7 +1077,7 @@ export function ServiceLaunchComposer({
             disabled={!canConfirm}
             onClick={() => { void handleConfirm() }}
           >
-            {submitting ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}
+            {submitting && state.pendingAction === 'confirm' ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}
           </Button>
         </div>
       </div>

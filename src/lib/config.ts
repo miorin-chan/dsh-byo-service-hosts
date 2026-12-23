@@ -114,7 +114,6 @@ export interface ByoServiceHostsConfig {
   readonly decisionMode: DecisionMode
   readonly preferredHost: string
   readonly readinessWindowMs: number
-  readonly shareWindowContext: boolean
   readonly hosts: readonly HostProfile[]
 }
 
@@ -480,11 +479,6 @@ export function validateDecisionMode(value: unknown, path = 'decisionMode'): Dec
   return value
 }
 
-export function validateShareWindowContext(value: unknown, path = 'shareWindowContext'): boolean {
-  if (typeof value !== 'boolean') invalid(path, 'must be a boolean')
-  return value
-}
-
 export function normalizeConfig(
   rawConfig: unknown,
   presets: readonly HostProfile[],
@@ -496,9 +490,6 @@ export function normalizeConfig(
   const readinessWindowMs = obj.readinessWindowMs === undefined
     ? DEFAULT_READINESS_WINDOW_MS
     : validateReadinessWindowMs(obj.readinessWindowMs, 'readinessWindowMs')
-  const shareWindowContext = obj.shareWindowContext === undefined
-    ? false
-    : validateShareWindowContext(obj.shareWindowContext, 'shareWindowContext')
 
   const hostMap = new Map<string, HostProfile>(presets.map(preset => [preset.id, preset]))
   const order: string[] = presets.map(preset => preset.id)
@@ -533,7 +524,6 @@ export function normalizeConfig(
     decisionMode,
     preferredHost,
     readinessWindowMs,
-    shareWindowContext,
     hosts,
   }
 }

@@ -115,6 +115,70 @@ describe('LaunchProposalBroker', () => {
     // Duplicate decision fails cleanly
     assert.equal(broker.decide({ proposalId: 'prop-1', action: 'cancel' }).ok, false)
 
+    // suggest_placement validates surfaceLabel and settles edited draft
+    const suggestPromise = broker.request(sampleProposal({
+      proposalId: 'prop-suggest',
+      candidates: [
+        {
+          id: 'tmux',
+          label: 'tmux',
+          launchMode: 'exec',
+          formSummary: 'Headless terminal session · exec',
+          availability: 'active',
+          available: true,
+          recommended: true,
+        },
+        {
+          id: 'herdr-core',
+          label: 'herdr-core',
+          launchMode: 'exec',
+          formSummary: 'Persistent terminal · exec',
+          availability: 'active',
+          available: true,
+          surfaceLabel: 'herdr-app',
+          recommended: false,
+        },
+      ],
+    }))
+    const unsupportedResp = broker.decide({
+      proposalId: 'prop-suggest',
+      action: 'suggest_placement',
+      name: 'web',
+      hostId: 'tmux',
+      command: 'pnpm dev',
+      cwd: '.',
+    })
+    assert.equal(unsupportedResp.ok, false)
+    assert.match(unsupportedResp.error ?? '', /does not support placement suggestions/)
+
+    const badDraftResp = broker.decide({
+      proposalId: 'prop-suggest',
+      action: 'suggest_placement',
+      name: 'BAD',
+      hostId: 'herdr-core',
+      command: 'pnpm dev',
+      cwd: '.',
+    })
+    assert.equal(badDraftResp.ok, false)
+
+    const suggestResp = broker.decide({
+      proposalId: 'prop-suggest',
+      action: 'suggest_placement',
+      name: 'api',
+      hostId: 'herdr-core',
+      command: 'pnpm dev --port 4001',
+      cwd: 'apps/api',
+    })
+    assert.deepEqual(suggestResp, { ok: true })
+    assert.deepEqual(await suggestPromise, {
+      proposalId: 'prop-suggest',
+      action: 'suggest_placement',
+      name: 'api',
+      hostId: 'herdr-core',
+      command: 'pnpm dev --port 4001',
+      cwd: 'apps/api',
+    })
+
     streamAbort.abort()
     await reader.cancel()
   })
@@ -141,8 +205,26 @@ describe('LaunchProposalBroker', () => {
 
   test('parseDecisionPayload rejects malformed input shapes', () => {
     assert.throws(() => parseDecisionPayload(null), /JSON object/)
-    assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'nope' }), /confirm.*cancel/)
+    assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'nope' }), /confirm.*suggest_placement.*cancel/)
     assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'confirm', name: 'web', hostId: 'tmux', command: '   ' }), /command/)
+    assert.throws(() => parseDecisionPayload({ proposalId: 'p1', action: 'suggest_placement', name: 'web', hostId: 'herdr-core', command: '   ' }), /command/)
+    assert.deepEqual(
+      parseDecisionPayload({
+        proposalId: 'p1',
+        action: 'suggest_placement',
+        name: 'web',
+        hostId: 'herdr-core',
+        command: 'npm dev',
+      }),
+      {
+        proposalId: 'p1',
+        action: 'suggest_placement',
+        name: 'web',
+        hostId: 'herdr-core',
+        command: 'npm dev',
+        cwd: '.',
+      },
+    )
     assert.throws(
       () => parseDecisionPayload({
         proposalId: 'p1',

@@ -63,14 +63,12 @@ const settingsOverrideSchema = z.object({
   decisionMode: z.enum(['ask', 'auto']).optional(),
   preferredHost: z.string().optional(),
   readinessWindowMs: z.number().int().min(500).max(30_000).optional(),
-  shareWindowContext: z.boolean().optional(),
 })
 
 export type SettingsOverride = {
   readonly decisionMode?: DecisionMode
   readonly preferredHost?: string
   readonly readinessWindowMs?: number
-  readonly shareWindowContext?: boolean
 }
 
 export const DOMAIN_SPEC = {
@@ -178,7 +176,6 @@ export class ServiceStore {
       ...(patch.decisionMode === undefined ? {} : { decisionMode: patch.decisionMode }),
       ...(patch.preferredHost === undefined ? {} : { preferredHost: patch.preferredHost }),
       ...(patch.readinessWindowMs === undefined ? {} : { readinessWindowMs: patch.readinessWindowMs }),
-      ...(patch.shareWindowContext === undefined ? {} : { shareWindowContext: patch.shareWindowContext }),
     }
     this.settingsOverride = next
     const table = this.metaTable

@@ -12,7 +12,6 @@ import {
   Menu,
   SegmentedControl,
   StateDot,
-  Switch,
   type MenuEntry,
   type SegmentedControlOption,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -88,7 +87,6 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   decisionMode: 'ask',
   preferredHost: '',
   readinessWindowMs: DEFAULT_READINESS_WINDOW_MS,
-  shareWindowContext: false,
 }
 
 function availabilityKey(availability: HostAvailability): LabelKey {
@@ -113,7 +111,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
   const modeId = useId()
   const hostId = useId()
   const readinessId = useId()
-  const windowContextId = useId()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -148,11 +145,9 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
   const saveDecisionMode = useKnobSave<DecisionMode>(next => persistPatch({ decisionMode: next }))
   const savePreferredHost = useKnobSave<string>(next => persistPatch({ preferredHost: next }))
   const saveReadiness = useKnobSave<number>(next => persistPatch({ readinessWindowMs: next }))
-  const saveShareWindowContext = useKnobSave<boolean>(next => persistPatch({ shareWindowContext: next }))
 
   const activeMode = saveDecisionMode.pending ?? settings.decisionMode
   const activeHost = savePreferredHost.pending ?? settings.preferredHost
-  const activeShareWindowContext = saveShareWindowContext.pending ?? settings.shareWindowContext
   const canEdit = status === 'ready'
   const sourceStatus = status === 'error' ? 'unavailable' : status
 
@@ -173,12 +168,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
     writable: true,
     saving: saveReadiness.pending !== undefined,
     failed: saveReadiness.failed,
-  })
-  const windowContextFeedback = knobsFeedbackKey({
-    status: sourceStatus,
-    writable: true,
-    saving: saveShareWindowContext.pending !== undefined,
-    failed: saveShareWindowContext.failed,
   })
 
   const modeOptions = useMemo<readonly SegmentedControlOption<DecisionMode>[]>(() => [
@@ -378,32 +367,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
               }}
             />
           </div>
-        }
-      />
-
-      <KnobRow
-        aria-busy={saveShareWindowContext.pending !== undefined || status === 'loading' || undefined}
-        title={t('shareWindowContextLabel')}
-        onTitleClick={!canEdit || saveShareWindowContext.pending !== undefined
-          ? undefined
-          : () => { void saveShareWindowContext.commit(!activeShareWindowContext) }}
-        indicator={(saveShareWindowContext.pending !== undefined || status === 'loading') && <StateDot state="ongoing" size={12} />}
-        description={t('shareWindowContextHint')}
-        descriptionId={`${windowContextId}-help`}
-        feedback={windowContextFeedback === undefined
-          ? undefined
-          : { id: `${windowContextId}-status`, text: t(windowContextFeedback), tone: knobsFeedbackTone(windowContextFeedback) }}
-        control={
-          <Switch
-            label={t('shareWindowContextLabel')}
-            checked={activeShareWindowContext}
-            disabled={!canEdit || saveShareWindowContext.pending !== undefined}
-            describedBy={`${windowContextId}-help`}
-            onChange={next => {
-              if (!canEdit || next === settings.shareWindowContext) return
-              void saveShareWindowContext.commit(next)
-            }}
-          />
         }
       />
     </KnobsPanel>
