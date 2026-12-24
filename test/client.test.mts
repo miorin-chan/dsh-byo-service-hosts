@@ -28,19 +28,6 @@ const primitivesStub = {
   Input: React.forwardRef(({ icon, className, ...rest }: Record<string, unknown>, ref) =>
     React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', { ...rest, ref }))),
   StateDot: (props: Record<string, unknown>) => React.createElement('span', { 'data-state': props.state }),
-  Switch: ({ checked, onChange, label, disabled }: {
-    checked: boolean
-    onChange: (next: boolean) => void
-    label: string
-    disabled?: boolean
-  }) => React.createElement('button', {
-    type: 'button',
-    role: 'switch',
-    'aria-checked': checked,
-    'aria-label': label,
-    disabled,
-    onClick: () => { if (!disabled) onChange(!checked) },
-  }),
   Tag: ({ children, tone }: Record<string, unknown>) =>
     React.createElement('span', { 'data-tag-tone': tone }, children as React.ReactNode),
   SegmentedControl: ({ id, value, options, onChange, disabled }: {
@@ -580,11 +567,7 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     assert.equal(renderer.toJSON(), null)
     await act(async () => { renderer.unmount() })
 
-    let current: RuntimeSettings = {
-      decisionMode: 'ask',
-      preferredHost: '',
-      readinessWindowMs: 4000,
-    }
+    let current: RuntimeSettings = { decisionMode: 'ask', preferredHost: '', readinessWindowMs: 4000 }
     const hosts: HostStatusItem[] = [{
       id: 'tmux',
       label: 'tmux',

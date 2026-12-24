@@ -227,9 +227,7 @@ describe('Host plugin entry', () => {
         }),
       )
       assert.equal(badPreview.status, 400)
-      const goodJson = await goodPost.json() as {
-        settings: { decisionMode: string; preferredHost: string; readinessWindowMs: number }
-      }
+      const goodJson = await goodPost.json() as { settings: { decisionMode: string; preferredHost: string; readinessWindowMs: number } }
       assert.deepEqual(goodJson.settings, {
         decisionMode: 'auto',
         preferredHost: 'tmux',

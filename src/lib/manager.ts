@@ -6,10 +6,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { ByoServiceHostsConfig, HostProfile } from './config.js'
-import {
-  validateDecisionMode,
-  validateReadinessWindowMs,
-} from './config.js'
+import { validateDecisionMode, validateReadinessWindowMs } from './config.js'
 import {
   applyPlacementSelection,
   discoverEntries,
@@ -649,6 +646,7 @@ export class ServiceManager {
     }
 
     if (decision.action === 'suggest_placement') {
+      this.placementGrants.delete(grantKey)
       if (!isValidServiceName(decision.name)) {
         throw new Error(`service name "${decision.name}" must match /^[a-z][a-z0-9-]{0,31}$/`)
       }
@@ -661,9 +659,6 @@ export class ServiceManager {
         throw new Error(
           `service host "${suggestProfile.label}" is unavailable: ${suggestCandidate.unavailableReason ?? 'not ready'}`,
         )
-      }
-      if (suggestProfile.presentation === undefined) {
-        throw new Error(`service host "${suggestProfile.label}" does not support placement suggestions`)
       }
       const draftCommand = decision.command.trim()
       if (draftCommand === '') throw new Error('command must be a non-empty string')

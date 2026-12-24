@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  normalizeConfig,
-  validateDecisionMode,
-  validateReadinessWindowMs,
-} from '../lib/config.js'
+import { normalizeConfig, validateDecisionMode, validateReadinessWindowMs } from '../lib/config.js'
 import { BUILTIN_PRESETS } from '../lib/presets.js'
 import { DEFAULT_READINESS_WINDOW_MS } from '../lib/protocol.js'
 

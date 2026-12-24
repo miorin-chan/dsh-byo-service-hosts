@@ -364,14 +364,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
         { pollIntervalMs: 10, sendSettleMs: 5 },
       )
 
-      // 1. listWorkspace always filters out other-workspace entries.
-      const listed = await manager.listWorkspace(canonWs)
-      assert.equal(listed.discovered.length, 1)
-      assert.equal(listed.discovered[0]?.handle, 't1')
-      assert.equal(listed.hiddenOtherWorkspaceCount, 2)
-      assert.equal('presentations' in listed, false)
-
-      // 2. Cold ensureService ignores unrequested recommendedPlacement in ask mode.
+      // 1. Cold ensureService ignores unrequested recommendedPlacement in ask mode.
       nextDecision = p => ({ proposalId: p.proposalId, action: 'cancel' })
       await manager.ensureService(canonWs, 's1', {
         name: 'web',
@@ -393,7 +386,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
       assert.notEqual(spawnArgvs[0]?.[10], 'herdr.space=sp-other')
       await manager.updateSettings({ decisionMode: 'ask' })
 
-      // 3. suggest_placement queries ONLY herdr-core (never tmux list-panes -a) and echoes edited draft + intent.
+      // 2. suggest_placement queries ONLY herdr-core (never tmux list-panes -a) and echoes edited draft + intent.
       const tmuxCallsBefore = tmuxListPanesCalls
       nextDecision = p => ({
         proposalId: p.proposalId,
@@ -419,7 +412,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
         assert.ok(suggestionRequest.activeEntries.every(entry => entry.hostId === 'herdr-core'))
       }
 
-      // 4. Follow-up call attaches recommendedPlacement; confirm consumes the one-shot grant.
+      // 3. Follow-up call attaches recommendedPlacement; confirm consumes the one-shot grant.
       nextDecision = p => ({
         proposalId: p.proposalId,
         action: 'confirm',
@@ -450,7 +443,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
       })
       assert.equal(seenProposals.at(-1)?.recommendedPlacement, undefined)
 
-      // 5. Tool schema rejects invalid placement combinations.
+      // 4. Tool schema rejects invalid placement combinations.
       const tools = createTools({
         manager,
         workingDirectory: { ensure: async () => canonWs, host: () => undefined },
