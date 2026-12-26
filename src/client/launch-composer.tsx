@@ -245,7 +245,7 @@ export const LAUNCH_COMPOSER_STYLES = `
   height: auto; min-height: 54px; max-height: 24dvh; padding: 8px 10px; resize: vertical;
   font: 13px/19px var(--ds-font-family-code, ui-monospace, monospace); field-sizing: content;
 }
-.diu-panel:has(.dsh-bsh-body) .diu-actions button:disabled { opacity: .5; }
+.diu-panel .dsh-bsh-action:disabled { opacity: .5; }
 .diu-panel .dsh-bsh-field .dsh-bsh-error { overflow-wrap: anywhere; }
 
 .dsh-bsh-card .dsh-bsh-select {
@@ -1046,10 +1046,10 @@ export function ServiceLaunchComposer({
         : <div className="diu-source"><bdi title={proposal.workspacePath}>{proposal.workspacePath}</bdi></div>}
       feedback={expired ? t('proposalExpired') : error}
       actions={expired ? <button type="button" onClick={() => close(true)}>{t('closeProposal')}</button> : <>
-        <button type="button" disabled={submitting} onClick={e => {
+        <button type="button" className="dsh-bsh-action" disabled={submitting} onClick={e => {
           if (e.isTrusted && e.detail <= 1) void handleCancel()
         }}>{t('cancel')}</button>
-        <button type="button" data-primary="" disabled={!canConfirm} onClick={e => {
+        <button type="button" className="dsh-bsh-action" data-primary="" disabled={!canConfirm} onClick={e => {
           if (e.isTrusted && e.detail <= 1) void handleConfirm()
         }}>{submitting && state.pendingAction === 'confirm' ? t('submitting') : t(confirmKeyForIntent(proposal.intent))}</button>
       </>}>
