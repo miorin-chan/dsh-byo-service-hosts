@@ -207,14 +207,22 @@ describe('Host plugin entry', () => {
       assert.equal(statusJson.hosts.find(h => h.id === 'tmux')?.availability, 'ready')
 
       // Settings GET & POST persist runtime overrides and reject invalid input
+      const badTypePost = await host.routes.get(SETTINGS_PATH)!.fetch(new Request(`http://localhost${SETTINGS_PATH}`, {
+        method: 'POST',
+        body: JSON.stringify({ decisionMode: 'auto' }),
+      }))
+      assert.equal(badTypePost.status, 415)
+
       const badPost = await host.routes.get(SETTINGS_PATH)!.fetch(new Request(`http://localhost${SETTINGS_PATH}`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decisionMode: 'invalid' }),
       }))
       assert.equal(badPost.status, 400)
 
       const goodPost = await host.routes.get(SETTINGS_PATH)!.fetch(new Request(`http://localhost${SETTINGS_PATH}`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decisionMode: 'auto', preferredHost: 'tmux', readinessWindowMs: 2500 }),
       }))
       assert.equal(goodPost.status, 200)

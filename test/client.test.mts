@@ -555,17 +555,30 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     await act(async () => { renderer.unmount() })
   })
 
-  test('optionally publishes pending launch proposals to sidebarActivityHub and opens session on activate', () => {
-    const prevES = (globalThis as Record<string, unknown>).EventSource
-    let esListener: ((ev: { data: string }) => void) | undefined
-    class MockEventSource {
-      addEventListener(type: string, cb: (ev: { data: string }) => void) {
-        if (type === 'message') esListener = cb
-      }
-      removeEventListener() {}
-      close() {}
+  test('optionally publishes pending launch proposals to sidebarActivityHub and opens session on activate', async () => {
+    const encoder = new TextEncoder()
+    const globals = globalThis as {
+      __DSH_TRANSPORT__?: { fetch?: (input: string, init?: RequestInit) => Promise<Response> }
     }
-    ;(globalThis as Record<string, unknown>).EventSource = MockEventSource
+    const prevTransport = globals.__DSH_TRANSPORT__
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    let streamAborted = false
+    globals.__DSH_TRANSPORT__ = {
+      async fetch(_url: string, init?: RequestInit) {
+        const body = new ReadableStream<Uint8Array>({
+          start(ctrl) { controller = ctrl },
+          cancel() { streamAborted = true },
+        })
+        init?.signal?.addEventListener('abort', () => {
+          streamAborted = true
+          try { controller.close() } catch {}
+        }, { once: true })
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        })
+      },
+    }
     try {
       const registered = new Map<string, Record<string, unknown>>()
       const opened: string[] = []
@@ -599,12 +612,18 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       }
       ctx.provide('sidebarActivityHub', hubApi)
 
-      esListener?.({ data: JSON.stringify({ proposals: [sampleProposal()] }) })
+      while (!controller) await new Promise(resolve => setTimeout(resolve, 5))
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ proposals: [sampleProposal()] })}\n\n`))
       const src = registered.get('dsh-byo-service-hosts') as {
         items: { getSnapshot: () => Array<Record<string, unknown>> }
         onActivate: (id: string, ctx: { closePopover: () => void }) => void
       }
       assert.ok(src)
+      const deadline = Date.now() + 1000
+      while (src.items.getSnapshot().length === 0) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for proposal SSE frame')
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
       const items = src.items.getSnapshot()
       assert.equal(items.length, 1)
       assert.equal(items[0].kindLabel, '服务')
@@ -619,9 +638,11 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       ctx.removeService('sidebarActivityHub')
       assert.equal(registered.size, 0)
       ctx.disposeSync()
+      assert.equal(streamAborted, true)
       ctx.assertClean([sessionsList, surface])
     } finally {
-      ;(globalThis as Record<string, unknown>).EventSource = prevES
+      if (prevTransport === undefined) delete globals.__DSH_TRANSPORT__
+      else globals.__DSH_TRANSPORT__ = prevTransport
     }
   })
 })

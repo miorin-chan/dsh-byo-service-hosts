@@ -73,12 +73,34 @@ async function fixture(t, failed = false) {
   draft.focus(); draft.setSelectionRange(0, 2)
   const pending = new Map(), decisions = [], previews = [], navigation = []
   let source, stream
+  const encoder = new TextEncoder()
   const response = { send: () => Response.json({ ok: true }) }
-  const previous = globalThis.fetch, originalES = globalThis.EventSource
-  globalThis.EventSource = class extends window.EventTarget { constructor() { super(); stream = this } close() { this.closed = true } }
+  const previous = globalThis.fetch
   globalThis.fetch = async (url, options) => {
+    const href = String(url)
+    if (href.endsWith('/proposals/events')) {
+      let controller
+      const body = new ReadableStream({
+        start(ctrl) { controller = ctrl },
+        cancel() { stream.closed = true },
+      })
+      stream = {
+        closed: false,
+        emit(data) {
+          controller.enqueue(encoder.encode(`data: ${data}\n\n`))
+        },
+      }
+      options?.signal?.addEventListener('abort', () => {
+        stream.closed = true
+        try { controller.close() } catch {}
+      }, { once: true })
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      })
+    }
     const body = JSON.parse(options.body)
-    if (url.endsWith('/placement/preview')) {
+    if (href.endsWith('/placement/preview')) {
       previews.push(body)
       return Response.json({ preview: {
         hostId: body.hostId, surfaceLabel: 'herdr-app', appAvailable: true,
@@ -95,7 +117,7 @@ async function fixture(t, failed = false) {
         },
       } })
     }
-    assert.ok(url.endsWith('/proposals/decide'))
+    assert.ok(href.endsWith('/proposals/decide'))
     decisions.push(body)
     return response.send()
   }
@@ -127,13 +149,15 @@ async function fixture(t, failed = false) {
   }
   const mounted = roots.mount(null)
   const emit = (...proposals) => roots.act(async () => {
-    stream.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ proposals }) }))
+    while (!stream) await delay(5)
+    stream.emit(JSON.stringify({ proposals }))
+    await delay(15)
     mounted.root.render(renderTree())
   })
   t.after(async () => {
     await roots.unmountAllAsync()
     await ctx.dispose()
-    globalThis.fetch = previous; globalThis.EventSource = originalES
+    globalThis.fetch = previous
     assert.ok(stream.closed); assert.equal(pending.size, 0)
     ctx.assertClean()
   })

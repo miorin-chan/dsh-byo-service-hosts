@@ -3,6 +3,7 @@
  * browser half.
  */
 
+import { isHttpBridgeError, requestJsonResult } from '@miorin/dsh-http-bridge/client'
 import {
   HOSTS_STATUS_PATH,
   PLACEMENT_PREVIEW_PATH,
@@ -31,67 +32,71 @@ export function proposalEventsUrl(): string {
 }
 
 export async function submitLaunchDecision(decision: LaunchDecision): Promise<DecideApiResponse> {
-  const response = await fetch(apiUrl(PROPOSALS_DECIDE_PATH), {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(decision),
-  })
-  const payload = await response.json().catch(() => ({ ok: false, error: `HTTP ${response.status}` })) as DecideApiResponse
-  if (!response.ok && payload.ok !== false) {
-    return { ok: false, error: `HTTP ${response.status}` }
+  try {
+    const result = await requestJsonResult(apiUrl(PROPOSALS_DECIDE_PATH), {
+      method: 'POST',
+      json: decision,
+    })
+    const payload = result.data as DecideApiResponse | undefined
+    if (payload !== null && typeof payload === 'object' && 'ok' in payload) {
+      if (!result.ok && payload.ok !== false) {
+        return { ok: false, error: `HTTP ${result.status}` }
+      }
+      return payload
+    }
+    return { ok: false, error: `HTTP ${result.status}` }
+  } catch (error) {
+    if (isHttpBridgeError(error) && error.kind === 'parse') {
+      return { ok: false, error: `HTTP ${error.status ?? 0}` }
+    }
+    throw error
   }
-  return payload
 }
 
 export async function fetchSettings(signal?: AbortSignal): Promise<SettingsResponse> {
-  const response = await fetch(apiUrl(SETTINGS_PATH), {
+  const result = await requestJsonResult(apiUrl(SETTINGS_PATH), {
     method: 'GET',
-    credentials: 'same-origin',
     headers: { Accept: 'application/json' },
-    ...(signal === undefined ? {} : { signal }),
+    signal,
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return await response.json() as SettingsResponse
+  if (!result.ok) throw new Error(`HTTP ${result.status}`)
+  return result.data as SettingsResponse
 }
 
 export async function saveSettings(patch: Partial<RuntimeSettings>): Promise<SettingsResponse> {
-  const response = await fetch(apiUrl(SETTINGS_PATH), {
+  const result = await requestJsonResult(apiUrl(SETTINGS_PATH), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(patch),
+    headers: { Accept: 'application/json' },
+    json: patch,
   })
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined) as { error?: string } | undefined
-    throw new Error(body?.error ?? `HTTP ${response.status}`)
+  if (!result.ok) {
+    const body = result.data as { error?: string } | undefined
+    throw new Error(body?.error ?? `HTTP ${result.status}`)
   }
-  return await response.json() as SettingsResponse
+  return result.data as SettingsResponse
 }
 
 export async function fetchHostsStatus(signal?: AbortSignal): Promise<HostsStatusResponse> {
-  const response = await fetch(apiUrl(HOSTS_STATUS_PATH), {
+  const result = await requestJsonResult(apiUrl(HOSTS_STATUS_PATH), {
     method: 'GET',
-    credentials: 'same-origin',
     headers: { Accept: 'application/json' },
-    ...(signal === undefined ? {} : { signal }),
+    signal,
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return await response.json() as HostsStatusResponse
+  if (!result.ok) throw new Error(`HTTP ${result.status}`)
+  return result.data as HostsStatusResponse
 }
 
 export async function fetchPlacementPreview(
   request: PlacementPreviewRequest,
   signal?: AbortSignal,
 ): Promise<PlacementPreview | undefined> {
-  const response = await fetch(apiUrl(PLACEMENT_PREVIEW_PATH), {
+  const result = await requestJsonResult(apiUrl(PLACEMENT_PREVIEW_PATH), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(request),
-    ...(signal === undefined ? {} : { signal }),
+    headers: { Accept: 'application/json' },
+    json: request,
+    signal,
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const payload = await response.json() as PlacementPreviewResponse
+  if (!result.ok) throw new Error(`HTTP ${result.status}`)
+  const payload = result.data as PlacementPreviewResponse
   return payload.preview ?? undefined
 }

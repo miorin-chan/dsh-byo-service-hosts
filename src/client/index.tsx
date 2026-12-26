@@ -12,6 +12,7 @@ import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import { subscribeSse } from '@miorin/dsh-http-bridge/client'
 import { PACKAGE_NAME, type ProposalStreamSnapshot } from '../lib/protocol.js'
 import { proposalEventsUrl, submitLaunchDecision } from './api.js'
 import { ACTIVITY_HUB_SERVICE, isActivityHubV1, type ActivityItem, type ActivitySource } from './hub-client.js'
@@ -83,65 +84,63 @@ export function apply(ctx: Context): void {
       }, SettingsPanel)),
   `${NS}: settings`)
 
-  if (typeof EventSource !== 'undefined') {
-    ctx.effect(() => {
-      const reconcile = (snapshot: ProposalStreamSnapshot): void => {
-        const activeIds = new Set(snapshot.proposals.map(p => p.proposalId))
-        for (const [proposalId, { pending, remove }] of published) {
-          if (!activeIds.has(proposalId)) {
-            published.delete(proposalId)
-            pending.withdraw()
-            remove()
-          }
+  ctx.effect(() => {
+    const reconcile = (snapshot: ProposalStreamSnapshot): void => {
+      const activeIds = new Set(snapshot.proposals.map(p => p.proposalId))
+      for (const [proposalId, { pending, remove }] of published) {
+        if (!activeIds.has(proposalId)) {
+          published.delete(proposalId)
+          pending.withdraw()
+          remove()
         }
-        for (const proposal of snapshot.proposals) {
-          if (published.has(proposal.proposalId)) continue
-          const pending = new PendingServiceLaunch(proposal, submitLaunchDecision)
-          const unpublish = publishPending(pending, async () => {
-            await submitLaunchDecision({
-              proposalId: proposal.proposalId,
-              action: 'cancel',
-              reason: 'Client plugin unloaded.',
-            }).catch(() => {})
-          })
-          let previous = pending.getSnapshot()
-          const unsubscribe = pending.subscribe(() => {
-            const next = pending.getSnapshot()
-            if (previous.name !== next.name || previous.selectedHostId !== next.selectedHostId || previous.phase !== next.phase) {
-              previous = next
-              notifyProposals()
-            }
-          })
-          published.set(proposal.proposalId, { pending, remove() { unsubscribe(); unpublish() } })
-        }
-        notifyProposals()
       }
+      for (const proposal of snapshot.proposals) {
+        if (published.has(proposal.proposalId)) continue
+        const pending = new PendingServiceLaunch(proposal, submitLaunchDecision)
+        const unpublish = publishPending(pending, async () => {
+          await submitLaunchDecision({
+            proposalId: proposal.proposalId,
+            action: 'cancel',
+            reason: 'Client plugin unloaded.',
+          }).catch(() => {})
+        })
+        let previous = pending.getSnapshot()
+        const unsubscribe = pending.subscribe(() => {
+          const next = pending.getSnapshot()
+          if (previous.name !== next.name || previous.selectedHostId !== next.selectedHostId || previous.phase !== next.phase) {
+            previous = next
+            notifyProposals()
+          }
+        })
+        published.set(proposal.proposalId, { pending, remove() { unsubscribe(); unpublish() } })
+      }
+      notifyProposals()
+    }
 
-      const source = new EventSource(proposalEventsUrl(), { withCredentials: true })
-      const onMessage = (event: MessageEvent): void => {
+    const subscription = subscribeSse(proposalEventsUrl(), {
+      onEvent(event) {
+        if (event.event !== 'message') return
         try {
-          const parsed = JSON.parse(String(event.data)) as ProposalStreamSnapshot
+          const parsed = JSON.parse(event.data) as ProposalStreamSnapshot
           if (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.proposals)) {
             reconcile(parsed)
           }
         } catch {
           // Ignore malformed SSE frames.
         }
-      }
-      source.addEventListener('message', onMessage)
+      },
+    })
 
-      return () => {
-        source.removeEventListener('message', onMessage)
-        source.close()
-        for (const { pending, remove } of published.values()) {
-          pending.withdraw()
-          remove()
-        }
-        published.clear()
-        notifyProposals()
+    return () => {
+      subscription.close()
+      for (const { pending, remove } of published.values()) {
+        pending.withdraw()
+        remove()
       }
-    }, `${NS}: proposal stream`)
-  }
+      published.clear()
+      notifyProposals()
+    }
+  }, `${NS}: proposal stream`)
 
   if (typeof ctx.inject === 'function') {
     ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {

@@ -21,6 +21,12 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import {
+  jsonResponse,
+  readJsonBody,
+  registerFetchRoutes,
+  type JsonBodyFailure,
+} from '@miorin/dsh-http-bridge/host'
 import { LaunchProposalBroker } from '../lib/broker.js'
 import { normalizeConfig } from '../lib/config.js'
 import type { CommandExecutionResult, SubprocessRunner } from '../lib/driver.js'
@@ -48,11 +54,17 @@ export const inject = ['tools', 'subprocess', 'workingDirectory', 'agents', 'sys
 const STDOUT_MAX_BYTES = 131_072
 const STDERR_MAX_BYTES = 65_536
 const SUBPROCESS_GRACE_MS = 1_500
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: NO_STORE_HEADERS })
-}
+const JSON_BODY_OPTIONS = {
+  allowMissingContentType: true,
+  formatError: (failure: JsonBodyFailure) => jsonResponse(
+    {
+      ok: false,
+      error: failure.reason === 'invalid-json' ? 'request body must be valid JSON' : failure.message,
+    },
+    failure.status,
+  ),
+} as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -219,124 +231,98 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   })
 
   ctx.inject(['connection'], scope => {
-    const lifetime = new AbortController()
-    const disposers: (() => Promise<void>)[] = []
-    scope.effect(() => async () => {
-      lifetime.abort()
-      await Promise.allSettled(disposers.map(dispose => dispose()))
-    }, `${PLUGIN_ID}: routes`)
-
-    disposers.push(scope.connection.fetch.register({
-      path: PROPOSALS_EVENTS_PATH,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        const signal = AbortSignal.any([request.signal, lifetime.signal])
-        return broker.watchEvents(signal)
+    registerFetchRoutes(scope, [
+      {
+        path: PROPOSALS_EVENTS_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        handle: (_request, { signal }) => broker.watchEvents(signal),
       },
-    }))
-
-    disposers.push(scope.connection.fetch.register({
-      path: PROPOSALS_DECIDE_PATH,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        let body: unknown
-        try {
-          body = await request.json()
-        } catch {
-          return jsonResponse({ ok: false, error: 'request body must be valid JSON' }, 400)
-        }
-        const result = broker.decide(body)
-        return jsonResponse(result, result.ok ? 200 : 400)
+      {
+        path: PROPOSALS_DECIDE_PATH,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        async handle(request) {
+          const parsed = await readJsonBody(request, JSON_BODY_OPTIONS)
+          if (!parsed.ok) return parsed.response
+          const result = broker.decide(parsed.value)
+          return jsonResponse(result, result.ok ? 200 : 400)
+        },
       },
-    }))
-
-    disposers.push(scope.connection.fetch.register({
-      path: HOSTS_STATUS_PATH,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        await storageReady
-        const signal = AbortSignal.any([request.signal, lifetime.signal])
-        const hosts = await manager.probeHosts(signal)
-        return jsonResponse({ hosts })
-      },
-    }))
-
-    disposers.push(scope.connection.fetch.register({
-      path: SETTINGS_PATH,
-      methods: ['GET', 'POST'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        await storageReady
-        const signal = AbortSignal.any([request.signal, lifetime.signal])
-        if (request.method === 'GET') {
+      {
+        path: HOSTS_STATUS_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        async handle(_request, { signal }) {
+          await storageReady
           const hosts = await manager.probeHosts(signal)
-          return jsonResponse({ settings: manager.getEffectiveSettings(), hosts })
-        }
-        let body: unknown
-        try {
-          body = await request.json()
-        } catch {
-          return jsonResponse({ ok: false, error: 'request body must be valid JSON' }, 400)
-        }
-        try {
-          const patch = parseSettingsPatch(body)
-          const settings = await manager.updateSettings(patch)
-          const hosts = await manager.probeHosts(signal)
-          return jsonResponse({ settings, hosts })
-        } catch (error) {
-          return jsonResponse(
-            { ok: false, error: error instanceof Error ? error.message : String(error) },
-            400,
-          )
-        }
+          return jsonResponse({ hosts })
+        },
       },
-    }))
-
-    disposers.push(scope.connection.fetch.register({
-      path: PLACEMENT_PREVIEW_PATH,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        let body: unknown
-        try {
-          body = await request.json()
-        } catch {
-          return jsonResponse({ ok: false, error: 'request body must be valid JSON' }, 400)
-        }
-        if (
-          !isRecord(body)
-          || typeof body.proposalId !== 'string'
-          || typeof body.hostId !== 'string'
-          || typeof body.name !== 'string'
-          || typeof body.cwd !== 'string'
-        ) {
-          return jsonResponse({ ok: false, error: 'proposalId, hostId, name, and cwd are required' }, 400)
-        }
-        const proposal = broker.getPendingProposal(body.proposalId)
-        if (proposal === undefined) {
-          return jsonResponse({ ok: false, error: `proposal "${body.proposalId}" is no longer pending` }, 400)
-        }
-        try {
-          const signal = AbortSignal.any([request.signal, lifetime.signal])
-          const preview = await manager.previewPlacement(
-            proposal.workspacePath,
-            body.hostId,
-            body.name,
-            body.cwd,
-            signal,
-          )
-          return jsonResponse({ preview: preview ?? null })
-        } catch (error) {
-          return jsonResponse(
-            { ok: false, error: error instanceof Error ? error.message : String(error) },
-            400,
-          )
-        }
+      {
+        path: SETTINGS_PATH,
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        async handle(request, { signal }) {
+          await storageReady
+          if (request.method === 'GET') {
+            const hosts = await manager.probeHosts(signal)
+            return jsonResponse({ settings: manager.getEffectiveSettings(), hosts })
+          }
+          const parsed = await readJsonBody(request, JSON_BODY_OPTIONS)
+          if (!parsed.ok) return parsed.response
+          try {
+            const patch = parseSettingsPatch(parsed.value)
+            const settings = await manager.updateSettings(patch)
+            const hosts = await manager.probeHosts(signal)
+            return jsonResponse({ settings, hosts })
+          } catch (error) {
+            return jsonResponse(
+              { ok: false, error: error instanceof Error ? error.message : String(error) },
+              400,
+            )
+          }
+        },
       },
-    }))
+      {
+        path: PLACEMENT_PREVIEW_PATH,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        async handle(request, { signal }) {
+          const parsed = await readJsonBody(request, JSON_BODY_OPTIONS)
+          if (!parsed.ok) return parsed.response
+          const body = parsed.value
+          if (
+            !isRecord(body)
+            || typeof body.proposalId !== 'string'
+            || typeof body.hostId !== 'string'
+            || typeof body.name !== 'string'
+            || typeof body.cwd !== 'string'
+          ) {
+            return jsonResponse({ ok: false, error: 'proposalId, hostId, name, and cwd are required' }, 400)
+          }
+          const proposal = broker.getPendingProposal(body.proposalId)
+          if (proposal === undefined) {
+            return jsonResponse({ ok: false, error: `proposal "${body.proposalId}" is no longer pending` }, 400)
+          }
+          try {
+            const preview = await manager.previewPlacement(
+              proposal.workspacePath,
+              body.hostId,
+              body.name,
+              body.cwd,
+              signal,
+            )
+            return jsonResponse({ preview: preview ?? null })
+          } catch (error) {
+            return jsonResponse(
+              { ok: false, error: error instanceof Error ? error.message : String(error) },
+              400,
+            )
+          }
+        },
+      },
+    ], { description: `${PLUGIN_ID}: routes` })
   })
 
   if (manager.getEnabledHosts().length === 0) {

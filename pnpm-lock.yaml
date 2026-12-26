@@ -66,6 +66,9 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: 0.4.0-alpha.1
         version: 0.4.0-alpha.1(43f521225e17b36ce3138988a7b10bb2)
+      '@miorin/dsh-http-bridge':
+        specifier: 0.1.0
+        version: 0.1.0
       '@miorin/dsh-interaction-ui':
         specifier: 0.1.0
         version: 0.1.0(react@19.3.1)
@@ -511,6 +514,10 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@miorin/dsh-http-bridge@0.1.0':
+    resolution: {integrity: sha512-02V5r4sP9oNd2WmQR5/uyxKd7ELdz9Uxl+L5OWKJ/TNdgC2UanCP/M84tb4YtSypHdslyPAENYVCMyljLRbv0g==}
+    engines: {node: ^22.18.0 || >=24.11.0}
 
   '@miorin/dsh-interaction-ui@0.1.0':
     resolution: {integrity: sha512-VfOWqjoN6cchm5tILRrEsyoy95EHhpGZtPHKvMQm7K81VtuoKh8Pno6OIeizX6vD/Z8gG4eO2jhhzIDQNJF8Ag==}
@@ -1063,6 +1070,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@miorin/dsh-http-bridge@0.1.0': {}
 
   '@miorin/dsh-interaction-ui@0.1.0(react@19.3.1)':
     dependencies:
