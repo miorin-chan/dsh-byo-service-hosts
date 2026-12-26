@@ -121,7 +121,11 @@ async function fixture(t, failed = false) {
     decisions.push(body)
     return response.send()
   }
-  const hub = { version: 1, surface: {}, registerSource(s) {
+  const surface = {
+    getSnapshot: () => ({ wide: true, popoverOpen: false, dialogOpen: false, listVisible: true }),
+    subscribe: () => () => {},
+  }
+  const hub = { version: 1, surface, registerSource(s) {
     if (failed) throw Error('offline')
     source = s
     return () => { source = undefined }

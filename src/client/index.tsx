@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { subscribeSse } from '@miorin/dsh-http-bridge/client'
 import { PACKAGE_NAME, type ProposalStreamSnapshot } from '../lib/protocol.js'
 import { proposalEventsUrl, submitLaunchDecision } from './api.js'
-import { ACTIVITY_HUB_SERVICE, isActivityHubV1, type ActivityItem, type ActivitySource } from './hub-client.js'
+import { connectActivityHub, type ActivityItem, type ActivitySource } from './hub-client.js'
 import {
   LAUNCH_COMPOSER_STYLES,
   PendingServiceLaunch,
@@ -142,89 +142,85 @@ export function apply(ctx: Context): void {
     }
   }, `${NS}: proposal stream`)
 
-  if (typeof ctx.inject === 'function') {
-    ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {
-      const candidate: unknown = scope.get(ACTIVITY_HUB_SERVICE as never)
-      if (!isActivityHubV1(candidate)) return
+  connectActivityHub(ctx, {
+    label: `${NS}: activity hub`,
+    onConnected(hub) {
+      let items: readonly ActivityItem[] = []
+      const listeners = new Set<() => void>()
+      const readSessionTitle = (sessionId: string): string => {
+        const sessions = (ctx.get?.('sessions' as never) as OptionalSessionsService | undefined)?.list
+        return sessions?.getSnapshot().byId?.[sessionId]?.displayTitle || sessionId
+      }
+      const rebuild = (): void => {
+        const t = typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : ((k: string) => k)
+        items = Array.from(published.values(), ({ pending }): ActivityItem => {
+          const { proposal } = pending
+          const { name, selectedHostId, phase } = pending.getSnapshot()
+          const title = `${t(titleKeyForIntent(proposal.intent))} ${name.trim() || proposal.recommendedName}`
+          const subtitle = readSessionTitle(proposal.sessionId)
+          const waiting = t('hubMetaWaiting')
+          const meta = selectedHostId ? `${selectedHostId} · ${waiting}` : waiting
+          return {
+            id: proposal.proposalId,
+            title,
+            kindLabel: t('hubKindTag'),
+            subtitle,
+            meta,
+            urgency: 'attention',
+            tone: 'warn',
+            timestamp: proposal.createdAt,
+            interactive: phase === 'ready',
+            ariaHasPopup: 'dialog',
+            tooltip: `${title}\n${subtitle}`,
+            sessionId: proposal.sessionId,
+          }
+        })
+        for (const listener of listeners) listener()
+      }
 
-      scope.effect(() => {
-        let items: readonly ActivityItem[] = []
-        const listeners = new Set<() => void>()
-        const readSessionTitle = (sessionId: string): string => {
-          const sessions = (ctx.get?.('sessions' as never) as OptionalSessionsService | undefined)?.list
-          return sessions?.getSnapshot().byId?.[sessionId]?.displayTitle || sessionId
-        }
-        const rebuild = (): void => {
-          const t = typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : ((k: string) => k)
-          items = Array.from(published.values(), ({ pending }): ActivityItem => {
-            const { proposal } = pending
-            const { name, selectedHostId, phase } = pending.getSnapshot()
-            const title = `${t(titleKeyForIntent(proposal.intent))} ${name.trim() || proposal.recommendedName}`
-            const subtitle = readSessionTitle(proposal.sessionId)
-            const waiting = t('hubMetaWaiting')
-            const meta = selectedHostId ? `${selectedHostId} · ${waiting}` : waiting
-            return {
-              id: proposal.proposalId,
-              title,
-              kindLabel: t('hubKindTag'),
-              subtitle,
-              meta,
-              urgency: 'attention',
-              tone: 'warn',
-              timestamp: proposal.createdAt,
-              interactive: phase === 'ready',
-              ariaHasPopup: 'dialog',
-              tooltip: `${title}\n${subtitle}`,
-              sessionId: proposal.sessionId,
-            }
-          })
-          for (const listener of listeners) listener()
-        }
-
-        rebuild()
-        const workspace = ctx.get?.('uiWorkspace' as never) as OptionalUiWorkspaceService | undefined
-        const navigate = workspace?.openSession?.bind(workspace)
-        const source: ActivitySource = {
-          id: NS,
-          order: 15,
-          subscribeWhen: 'always',
-          keepMounted: views.keepMounted,
-          items: {
-            getSnapshot: () => items,
-            subscribe(listener) {
-              listeners.add(listener)
-              return () => { listeners.delete(listener) }
-            },
+      rebuild()
+      const workspace = ctx.get?.('uiWorkspace' as never) as OptionalUiWorkspaceService | undefined
+      const navigate = workspace?.openSession?.bind(workspace)
+      const source: ActivitySource = {
+        id: NS,
+        order: 15,
+        subscribeWhen: 'always',
+        keepMounted: views.keepMounted,
+        items: {
+          getSnapshot: () => items,
+          subscribe(listener) {
+            listeners.add(listener)
+            return () => { listeners.delete(listener) }
           },
-          onActivate(proposalId, { rowElement, event, closePopover }) {
-            const target = published.get(proposalId)
-            if (!target) return
-            if (!rowElement) { closePopover(); navigate?.(target.pending.sessionId); return }
-            views.open({ pending: target.pending, anchor: rowElement, trigger: event })
-          },
-          renderOverlay: overlay => <views.Overlay overlay={overlay} t={ctx.locale.bind(NS)}
-            sessionName={readSessionTitle} navigate={navigate} />,
-        }
-        let unregister: () => void
-        try { unregister = candidate.registerSource(source) } catch { return () => {} }
-        if (typeof unregister !== 'function') return () => {}
-        proposalListeners.add(rebuild)
-        const sessionsList = (ctx.get?.('sessions' as never) as OptionalSessionsService | undefined)?.list
-        const unsubSessions = sessionsList?.subscribe(rebuild)
-        const unsubLocale = typeof ctx.locale.subscribe === 'function' ? ctx.locale.subscribe(rebuild) : undefined
-        views.connect(true)
+        },
+        onActivate(proposalId, { rowElement, event, closePopover }) {
+          const target = published.get(proposalId)
+          if (!target) return
+          if (!rowElement) { closePopover(); navigate?.(target.pending.sessionId); return }
+          views.open({ pending: target.pending, anchor: rowElement, trigger: event })
+        },
+        renderOverlay: overlay => <views.Overlay overlay={overlay} t={ctx.locale.bind(NS)}
+          sessionName={readSessionTitle} navigate={navigate} />,
+      }
+      let unregister: () => void
+      try { unregister = hub.registerSource(source) } catch { return }
+      if (typeof unregister !== 'function') return
+      proposalListeners.add(rebuild)
+      const sessionsList = (ctx.get?.('sessions' as never) as OptionalSessionsService | undefined)?.list
+      const unsubSessions = sessionsList?.subscribe(rebuild)
+      const unsubLocale = typeof ctx.locale.subscribe === 'function' ? ctx.locale.subscribe(rebuild) : undefined
+      views.connect(true)
 
-        return () => {
-          views.connect(false)
-          proposalListeners.delete(rebuild)
-          unsubSessions?.()
-          unsubLocale?.()
-          listeners.clear()
-          unregister()
-        }
-      }, `${NS}: activity hub bridge`)
-    })
-  }
+      return () => {
+        views.connect(false)
+        proposalListeners.delete(rebuild)
+        unsubSessions?.()
+        unsubLocale?.()
+        listeners.clear()
+        unregister()
+      }
+    },
+  })
 }
 
 export { PendingServiceLaunch, ServiceLaunchComposer, SettingsPanel }
