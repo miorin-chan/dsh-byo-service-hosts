@@ -2,6 +2,11 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
+## 0.1.3 — 2026-12-26
+
+- Support the DSH 0.4.0 release line.
+- Replace the persistent layout sharing setting with on-demand window placement suggestions.
+
 ## 0.1.2 — 2026-12-22
 
 - Let the launch confirmation card choose the `herdr-app` space and tab (existing or new,
