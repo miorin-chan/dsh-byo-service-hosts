@@ -3,103 +3,17 @@ import { describe, test } from 'node:test'
 import React from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import TestRenderer, { act } from 'react-test-renderer'
+import {
+  assertEightLocaleParity,
+  createObservableSource,
+  createTestContext,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 import type { LaunchDecision, LaunchProposal, RuntimeSettings, HostStatusItem } from '../lib/protocol.js'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-/** Capture the module registration the DSH browser module loader would receive. */
-let registration: { id: string; factory: (req: (name: string) => unknown) => Record<string, unknown> } | undefined
-;(globalThis as Record<string, unknown>).window = {
-  __ModuleLoader__: {
-    load(entry: { id: string; factory: (req: (name: string) => unknown) => Record<string, unknown> }) {
-      registration = entry
-    },
-  },
-}
-await import('../client.js')
-
-assert.ok(registration !== undefined)
-assert.equal(registration.id, '@miorin/dsh-byo-service-hosts')
-
-const IconStub = (props: Record<string, unknown>) => React.createElement('svg', props)
-const primitivesStub = {
-  Button: ({ children, icon, ...rest }: Record<string, unknown>) =>
-    React.createElement('button', rest, icon as React.ReactNode, children as React.ReactNode),
-  Input: React.forwardRef(({ icon, className, ...rest }: Record<string, unknown>, ref) =>
-    React.createElement('span', { className }, icon as React.ReactNode, React.createElement('input', { ...rest, ref }))),
-  StateDot: (props: Record<string, unknown>) => React.createElement('span', { 'data-state': props.state }),
-  Tag: ({ children, tone }: Record<string, unknown>) =>
-    React.createElement('span', { 'data-tag-tone': tone }, children as React.ReactNode),
-  SegmentedControl: ({ id, value, options, onChange, disabled }: {
-    id: string
-    value: string
-    options: Array<{ value: string; label: string }>
-    onChange: (next: string) => void
-    disabled?: boolean
-  }) => React.createElement(
-    'div',
-    { role: 'tablist', id },
-    ...options.map(opt => React.createElement(
-      'button',
-      {
-        key: opt.value,
-        type: 'button',
-        role: 'tab',
-        'aria-selected': opt.value === value,
-        disabled,
-        onClick: () => { if (opt.value !== value) onChange(opt.value) },
-      },
-      opt.label,
-    )),
-  ),
-  Menu: ({ anchor, items = [], children, onSelect }: {
-    anchor: React.ReactNode
-    items?: Array<{ id: string; label?: string; type?: string }>
-    children?: React.ReactNode
-    onSelect: (id: string) => void
-  }) => React.createElement(
-    'div',
-    { 'data-menu': 'true' },
-    anchor,
-    ...items.filter(item => item.type === undefined).map(item =>
-      React.createElement('button', {
-        key: item.id,
-        type: 'button',
-        'data-menu-item': item.id,
-        onClick: () => onSelect(item.id),
-      }, item.label),
-    ),
-    children,
-  ),
-  MenuItemButton: ({ children, icon, disabled, disabledReason, current, onSelect }: {
-    children?: React.ReactNode
-    icon?: React.ReactNode
-    disabled?: boolean
-    disabledReason?: string
-    current?: boolean
-    onSelect: () => void
-  }) => React.createElement('button', {
-    type: 'button',
-    role: 'menuitem',
-    'data-menu-item': typeof children === 'string' ? children : undefined,
-    disabled,
-    'data-disabled-reason': disabledReason,
-    'data-current': current === true ? 'true' : undefined,
-    onClick: () => { if (!disabled) onSelect() },
-  }, icon, children),
-  IconAlarmClockOutlineMedium: IconStub,
-  IconChevronDownOutlineRegular: IconStub,
-  IconRefreshOutlineRegular: IconStub,
-  IconShieldOutlineMedium: IconStub,
-  IconWindowOutlineMedium: IconStub,
-}
-
-const plugin = registration.factory(mod => {
-  if (mod === 'react') return React
-  if (mod === 'react/jsx-runtime') return jsxRuntime
-  if (mod === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
-  throw new Error(`unexpected client require(${mod})`)
-}) as {
+interface ClientPluginModule {
   inject: string[]
   apply: (ctx: unknown) => void
   PendingServiceLaunch: new (
@@ -116,6 +30,53 @@ const plugin = registration.factory(mod => {
   }>
   SettingsPanel: React.FC<{ view: string; t: (k: string) => string; api?: unknown }>
 }
+
+const bundle = loadClientBundle<ClientPluginModule>(new URL('../client.js', import.meta.url), {
+  expectedId: '@miorin/dsh-byo-service-hosts',
+  react: React,
+  jsxRuntime,
+  primitiveOverrides: {
+    Button: ({ children, icon, ...rest }: Record<string, unknown>) =>
+      React.createElement('button', rest, icon as React.ReactNode, children as React.ReactNode),
+    Menu: ({ anchor, items = [], children, onSelect }: {
+      anchor: React.ReactNode
+      items?: Array<{ id: string; label?: string; type?: string }>
+      children?: React.ReactNode
+      onSelect: (id: string) => void
+    }) => React.createElement(
+      'div',
+      { 'data-menu': 'true' },
+      anchor,
+      ...items.filter(item => item.type === undefined).map(item =>
+        React.createElement('button', {
+          key: item.id,
+          type: 'button',
+          'data-menu-item': item.id,
+          onClick: () => onSelect(item.id),
+        }, item.label),
+      ),
+      children,
+    ),
+    MenuItemButton: ({ children, icon, disabled, disabledReason, current, onSelect }: {
+      children?: React.ReactNode
+      icon?: React.ReactNode
+      disabled?: boolean
+      disabledReason?: string
+      current?: boolean
+      onSelect: () => void
+    }) => React.createElement('button', {
+      type: 'button',
+      role: 'menuitem',
+      'data-menu-item': typeof children === 'string' ? children : undefined,
+      disabled,
+      'data-disabled-reason': disabledReason,
+      'data-current': current === true ? 'true' : undefined,
+      onClick: () => { if (!disabled) onSelect() },
+    }, icon, children),
+  },
+})
+
+const plugin = bundle.plugin
 
 const tStub = (key: string, vars?: Record<string, string>) =>
   vars ? `${key}:${JSON.stringify(vars)}` : key
@@ -167,49 +128,28 @@ function sampleProposal(): LaunchProposal {
 describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel', () => {
   test('registers locale, composer chain slot, settings slot, and releases cleanly on dispose', () => {
     assert.deepEqual(plugin.inject, ['locale', 'slots', 'uiSession'])
-    const effects: Array<() => void> = []
-    const locales = new Map<string, Record<string, unknown>>()
-    const registeredSlots = new Map<string, Record<string, unknown>>()
-    const ctx = {
-      effect(install: () => () => void) {
-        const dispose = install()
-        effects.push(dispose)
-        return dispose
-      },
-      locale: {
-        register(ns: string, dict: Record<string, unknown>) {
-          locales.set(ns, dict)
-          return () => { locales.delete(ns) }
+    const ctx = createTestContext({
+      services: {
+        uiSession: {
+          registerPendingInteraction() {
+            return () => () => {}
+          },
         },
       },
-      uiSession: {
-        registerPendingInteraction() {
-          return () => () => {}
-        },
-      },
-      slots: {
-        inject(_name: string, fn: () => () => void) { return fn() },
-        register(opts: Record<string, unknown>) {
-          registeredSlots.set(String(opts.name), opts)
-          return () => { registeredSlots.delete(String(opts.name)) }
-        },
-      },
-    }
+    })
 
     plugin.apply(ctx)
-    assert.ok(locales.has('dsh-byo-service-hosts'))
-    assert.equal(Object.keys(locales.get('dsh-byo-service-hosts')!).length, 8)
-    assert.ok(registeredSlots.has('conversation.composer'))
-    assert.ok(registeredSlots.has('plugins.bundle.config'))
+    assertEightLocaleParity(ctx.locale.getNamespace('dsh-byo-service-hosts'))
+    assert.ok(ctx.slots.has('conversation.composer'))
+    assert.ok(ctx.slots.has('plugins.bundle.config'))
 
-    const select = registeredSlots.get('conversation.composer')!.select as (props: { pendingInteraction: unknown }) => unknown
+    const select = ctx.slots.require('conversation.composer').options.select!
     const pending = new plugin.PendingServiceLaunch(sampleProposal(), async () => ({ ok: true }))
     assert.equal(select({ pendingInteraction: pending }), pending)
     assert.equal(select({ pendingInteraction: { kind: 'other' } }), null)
 
-    for (const dispose of effects) dispose()
-    assert.equal(locales.size, 0)
-    assert.equal(registeredSlots.size, 0)
+    ctx.disposeSync()
+    ctx.assertClean()
   })
 
   test('ServiceLaunchComposer pre-fills fields, allows editing host/name/command/cwd, blocks unavailable hosts, and submits confirm & cancel', async () => {
@@ -627,47 +567,37 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
     }
     ;(globalThis as Record<string, unknown>).EventSource = MockEventSource
     try {
-      const effects: Array<() => void> = []
-      const hubEffects: Array<() => void> = []
       const registered = new Map<string, Record<string, unknown>>()
       const opened: string[] = []
-      let injectCb: ((scope: unknown) => void) | undefined
-
-      plugin.apply({
-        effect(install: () => () => void) { effects.push(install()) },
-        inject(names: string[], cb: (scope: unknown) => void) {
-          assert.deepEqual(names, ['sidebarActivityHub'])
-          injectCb = cb
+      const injectedDeps: unknown[] = []
+      const sessionsList = createObservableSource({ byId: { 'sess-1': { displayTitle: 'Web Preview' } } })
+      const surface = createObservableSource({ wide: true, popoverOpen: false, listVisible: true })
+      const ctx = createTestContext({
+        activeLocale: 'zh',
+        services: {
+          sessions: { list: sessionsList },
+          uiWorkspace: { openSession: (id: string) => { opened.push(id) } },
+          uiSession: { registerPendingInteraction: () => () => () => {} },
         },
-        get(name: string) {
-          if (name === 'sessions') {
-            return { list: { getSnapshot: () => ({ byId: { 'sess-1': { displayTitle: 'Web Preview' } } }), subscribe: () => () => {} } }
-          }
-          if (name === 'uiWorkspace') return { openSession: (id: string) => { opened.push(id) } }
-          return undefined
-        },
-        locale: {
-          register: () => () => {},
-          bind: () => (k: string) => k === 'hubKindTag' ? '服务' : k === 'hubMetaWaiting' ? '待确认' : k,
-          subscribe: () => () => {},
-        },
-        slots: { inject: (_n: string, install: () => () => void) => install(), register: () => () => {} },
-        uiSession: { registerPendingInteraction: () => () => () => {} },
       })
+      const rawInject = ctx.inject.bind(ctx)
+      ctx.inject = (deps, cb) => {
+        injectedDeps.push(deps)
+        return rawInject(deps, cb)
+      }
 
-      assert.ok(injectCb)
+      plugin.apply(ctx)
+      assert.deepEqual(injectedDeps, [['sidebarActivityHub']])
+
       const hubApi = {
         version: 1,
-        surface: { getSnapshot: () => ({ wide: true, popoverOpen: false, listVisible: true }), subscribe: () => () => {} },
+        surface,
         registerSource(src: Record<string, unknown>) {
           registered.set(String(src.id), src)
           return () => { registered.delete(String(src.id)) }
         },
       }
-      injectCb({
-        get: (name: string) => name === 'sidebarActivityHub' ? hubApi : undefined,
-        effect(install: () => () => void) { hubEffects.push(install()) },
-      })
+      ctx.provide('sidebarActivityHub', hubApi)
 
       esListener?.({ data: JSON.stringify({ proposals: [sampleProposal()] }) })
       const src = registered.get('dsh-byo-service-hosts') as {
@@ -686,9 +616,10 @@ describe('Client bundle registration, ServiceLaunchComposer, and SettingsPanel',
       assert.deepEqual(opened, ['sess-1'])
       assert.equal(closed, 1)
 
-      for (const dispose of hubEffects.reverse()) dispose()
+      ctx.removeService('sidebarActivityHub')
       assert.equal(registered.size, 0)
-      for (const dispose of effects.reverse()) dispose()
+      ctx.disposeSync()
+      ctx.assertClean([sessionsList, surface])
     } finally {
       ;(globalThis as Record<string, unknown>).EventSource = prevES
     }
