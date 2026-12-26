@@ -211,9 +211,12 @@ export const TMUX_PRESET: HostProfile = {
       timeoutMs: 3_000,
     },
   },
+  // `-u`: without a UTF-8 locale in its environment, tmux prints `_` in place of
+  // every tab and non-ASCII character in `-F` output.
   discover: {
     argv: [
       'tmux',
+      '-u',
       'list-panes',
       '-a',
       '-F',

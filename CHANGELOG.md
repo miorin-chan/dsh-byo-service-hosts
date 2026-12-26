@@ -2,6 +2,10 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
+## Unreleased
+
+- Discover `tmux` sessions, including their non-ASCII names and paths, when DSH runs without a UTF-8 locale.
+
 ## 0.1.3 — 2026-12-26
 
 - Support the DSH 0.4.0 release line.

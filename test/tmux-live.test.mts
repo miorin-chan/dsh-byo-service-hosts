@@ -11,9 +11,15 @@ import { ServiceManager } from '../lib/manager.js'
 import { TMUX_PRESET } from '../lib/presets.js'
 import { ServiceStore } from '../lib/store.js'
 
+/**
+ * A host process without a UTF-8 locale. tmux also assumes UTF-8 when `TMUX` is
+ * set, so running the tests from a tmux pane must not hide a locale failure.
+ */
+const HOST_ENV: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C', TMUX: undefined }
+
 function runDirect(argv: readonly string[], cwd: string, timeoutMs = 5_000): Promise<CommandExecutionResult> {
   return new Promise(resolve => {
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: HOST_ENV, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     let timedOut = false
@@ -40,7 +46,7 @@ async function waitForPaneReady(socketName: string, sessionName: string, expecte
   let lastPane = ''
   while (Date.now() < deadline) {
     const pathRes = await runDirect(
-      ['tmux', '-L', socketName, 'list-panes', '-t', sessionName, '-F', '#{pane_current_path}'],
+      ['tmux', '-u', '-L', socketName, 'list-panes', '-t', sessionName, '-F', '#{pane_current_path}'],
       tmpdir(),
     )
     const paneRes = await runDirect(
@@ -83,7 +89,7 @@ function createIsolatedTmuxProfile(socketName: string): HostProfile {
   }
 }
 
-test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/send/crash/stop', async t => {
+test('live isolated tmux E2E without a UTF-8 locale: ready -> active, workspace discovery, ensure/logs/send/crash/stop', async t => {
   const versionCheck = await runDirect(['tmux', '-V'], tmpdir())
   if (versionCheck.exitCode !== 0) {
     t.skip('tmux is not installed in this environment')
@@ -91,7 +97,7 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
   }
 
   const socketName = `dsh-byo-test-${randomUUID().slice(0, 8)}`
-  const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-live-ws-'))
+  const ws = mkdtempSync(join(tmpdir(), 'dsh-bsh-live-工作区-'))
   const otherWs = mkdtempSync(join(tmpdir(), 'dsh-bsh-live-other-'))
   const sub = join(ws, 'app')
   mkdirSync(sub, { recursive: true })
@@ -171,12 +177,12 @@ test('live isolated tmux E2E: ready -> active, workspace discovery, ensure/logs/
     })
     assert.equal(reused.status, 'already_running')
 
-    const sent = await manager.sendInput(canonWs, 'echo-svc', 'PING_FROM_SEND\n')
+    const sent = await manager.sendInput(canonWs, 'echo-svc', 'PING_FROM_SEND 输入\n')
     assert.equal(sent.status, 'sent')
     const logs = await manager.readLogs(canonWs, 'echo-svc', 30)
     assert.equal(logs.status, 'running')
     assert.match(logs.logs, /SERVER_READY_LIVE/)
-    assert.match(logs.logs, /PING_FROM_SEND/)
+    assert.match(logs.logs, /PING_FROM_SEND 输入/)
 
     const stopped = await manager.stopService(canonWs, 'echo-svc')
     assert.equal(stopped.status, 'stopped')

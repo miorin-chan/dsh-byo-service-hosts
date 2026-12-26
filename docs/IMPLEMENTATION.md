@@ -336,7 +336,10 @@ export interface WorkspaceRecord {
 - `activityProbe`: `{ kind: 'command', probe: { argv: ['tmux', 'list-sessions'] } }`（存在运行中会话时判 `'active'`，
   否则不启动 server 并判 `'ready'`）
 - `discover`:
-  `{ argv: ['tmux', 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{session_name}\t#{pane_current_path}\t#{?pane_start_command,#{pane_start_command},#{pane_current_command}}\t#{?pane_dead,dead,running}'], parser: { format: 'tsv', columns: ['handle', 'label', 'container', 'cwd', 'command', 'status'] } }`
+  `{ argv: ['tmux', '-u', 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{session_name}\t#{pane_current_path}\t#{?pane_start_command,#{pane_start_command},#{pane_current_command}}\t#{?pane_dead,dead,running}'], parser: { format: 'tsv', columns: ['handle', 'label', 'container', 'cwd', 'command', 'status'] } }`
+  （宿主进程没有 UTF-8 区域设置时，`tmux` 会把 `-F` 输出中的制表符和非 ASCII 字符都替换成 `_`，
+  使列解析失效；`-u` 让它原样输出。
+  其余命令只输出 ASCII，或像 `capture-pane` 那样不受区域设置影响，无需此参数）
 - `spawn`: `{ argv: ['tmux', 'new-session', '-d', '-s', '{{id}}', '-c', '{{cwd}}'] }`（无 `capture`，句柄即 `{{id}}`）
 - `afterSpawn`:
   1. `{ argv: ['tmux', 'set-option', '-t', '{{handle}}', 'remain-on-exit', 'on'] }`（仅作用于当前托管会话，
@@ -514,6 +517,7 @@ export interface WorkspaceRecord {
 2. **本机真实宿主集成测试**：
    - 利用本机已安装的 `tmux 3.8`（独立测试 socket `-L dsh-byo-test-<pid>`，
      零干扰用户日常会话）验证 `remain-on-exit` 秒崩抓日志、长驻保活、跨进程复用、`send-keys` 与 `kill-session`。
+     测试固定以 `LC_ALL=C` 调用 `tmux`，覆盖宿主进程没有 UTF-8 区域设置的情形。
    - 验证 WezTerm GUI 未打开时 `wezterm cli --no-auto-start list` 只读返回不可用而不拉起孤立后台；
      打开 WezTerm GUI 时验证 `spawn`、`set-tab-title`、`get-text` 与 `kill-pane`。
 3. **DSH 一次性 Profile 实机与金丝雀校验**：

@@ -1,5 +1,19 @@
 # 验证记录
 
+## 2026-12-26 无 UTF-8 区域设置时的 `tmux` 发现
+
+在 macOS 27.2.1、`tmux 3.8` 上用隔离 socket 对比 `LC_ALL=C`、无区域变量与 `LC_ALL=en_US.UTF-8` 三种环境。
+
+- 前两种环境下，`list-panes -F` 输出的制表符和非 ASCII 字符都变成 `_`，`discovered` 为空，
+  所有窗格都被计入 `hiddenOtherWorkspaceCount`。
+  加 `-u` 后三种环境输出一致。
+- `capture-pane`、`send-keys`、`new-session` 与 `respawn-pane` 在三种环境下都能正确传递中文、重音字母和 emoji。
+- 插件调用子进程时不设置 `env`，区域变量由 DSH 宿主进程原样传入。
+  DSH Desktop `0.4.0-alpha.2` 启动宿主前会读取登录 shell 的环境；
+  本机 `/etc/zprofile` 在 `LANG` 为空时设为 `C.UTF-8`，因此用 zsh 登录时不受影响。
+  登录 shell 未导出 UTF-8 区域设置，或读取失败时，宿主进程就没有 UTF-8 区域设置，修复前会触发该问题。
+  关于 Desktop 的结论来自阅读应用代码并重放同一读取命令，未在运行中的应用内确认。
+
 ## 2026-12-19 启动提案双入口隔离验证
 
 `@miorin/dsh-byo-service-hosts@0.1.1` 对齐 DSH `0.3.0-rc.4` 与 Cordis `4.2.1`。

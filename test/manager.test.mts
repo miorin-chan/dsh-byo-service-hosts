@@ -40,7 +40,7 @@ function createFakeTmuxEnv(workspaceDir: string, extraDiscovered: string[] = [])
           ? { exitCode: 0, stdout: 'dev: 1 windows\n', stderr: '' }
           : { exitCode: 1, stdout: '', stderr: 'no server running' }
       }
-      if (cmd === 'list-panes' && argv[2] === '-a') {
+      if (cmd === '-u' && argv[2] === 'list-panes' && argv[3] === '-a') {
         const lines: string[] = []
         for (const slot of slots.values()) {
           lines.push(`${slot.handle}:0.0\t${slot.handle}\t${slot.handle}\t${slot.cwd}\t${slot.command}\t${slot.alive ? 'running' : 'dead'}`)
@@ -320,7 +320,7 @@ describe('ServiceManager lifecycle, ask/auto proposals, and workspace discovery'
           }
           if (argv[0] === 'tmux' && argv[1] === '-V') return { exitCode: 0, stdout: 'tmux 3.8\n', stderr: '' }
           if (argv[0] === 'tmux' && argv[1] === 'list-sessions') return { exitCode: 0, stdout: 'dev: 1 windows\n', stderr: '' }
-          if (argv[0] === 'tmux' && argv[1] === 'list-panes' && argv[2] === '-a') {
+          if (argv[0] === 'tmux' && argv.includes('list-panes') && argv.includes('-a')) {
             tmuxListPanesCalls += 1
             return { exitCode: 0, stdout: `dev:0.0\tdev\tdev\t${canonOther}\tzsh\trunning\n`, stderr: '' }
           }
