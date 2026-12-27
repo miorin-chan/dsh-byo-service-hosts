@@ -178,7 +178,7 @@ const trusted = { isTrusted: true, detail: 1 }
 
 test('drawer and hub share the edited proposal, including custom host preview, without stealing the editor', async t => {
   const f = await fixture(t)
-  assert.equal(document.activeElement, f.draft)
+  assert.ok(document.activeElement === f.draft)
   assert.equal(el('.diu-notice button').dataset.diuDrawer, 'warn')
   assert.deepEqual(f.source.items.getSnapshot().map(i => [i.id, i.tone, i.ariaHasPopup]), [['a','warn','dialog'],['b','warn','dialog']])
   await click('.diu-notice button')

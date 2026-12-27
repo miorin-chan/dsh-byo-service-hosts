@@ -60,7 +60,7 @@ const EXTRA_STYLES = `
   min-width: 0;
   max-width: 100%;
 }
-.dsh-bsh-select-trigger {
+.dsh-bsh-select-trigger.dsh-bsh-select-trigger {
   gap: 6px;
   max-width: min(260px, 100%);
   min-width: 0;
@@ -75,7 +75,7 @@ const EXTRA_STYLES = `
   flex: none;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-bsh-readiness-input {
+.dsh-bsh-readiness-input.dsh-bsh-readiness-input {
   width: 128px;
 }
 .dsh-bsh-readiness-input input {
