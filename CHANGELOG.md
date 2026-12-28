@@ -2,9 +2,11 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
-## Unreleased
+## 0.1.4 — 2026-12-28
 
 - Discover `tmux` sessions, including their non-ASCII names and paths, when DSH runs without a UTF-8 locale.
+- Explain in Atlas that services run in an external host and keep running after DSH restarts or the plugin is disabled.
+- Show reset buttons as icons with tooltips and limit launch dialog styles to the buttons inside it.
 
 ## 0.1.3 — 2026-12-26
 

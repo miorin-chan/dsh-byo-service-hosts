@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-byo-service-hosts",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "MIT",
   "description": "Delegates dev servers and long-running services to your own terminal or process host while keeping short jobs inside DSH.",
   "type": "module",
@@ -93,7 +93,7 @@
     "@miorin/dsh-activity-bus": "0.1.1",
     "@miorin/dsh-http-bridge": "0.1.0",
     "@miorin/dsh-interaction-ui": "0.1.0",
-    "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
+    "@miorin/dsh-plugin-knobs-ui": "0.1.5",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
