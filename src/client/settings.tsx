@@ -19,9 +19,9 @@ import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-ma
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   KNOBS_INPUT_GROUP_CLASS,
-  KNOBS_RESET_BUTTON_CLASS,
   KnobRow,
   KnobsPanel,
+  knobResetButtonProps,
   useKnobField,
   useKnobNumberDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
@@ -324,13 +324,9 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
               aria-describedby={`${readinessId}-help`}
             />
             <Button
-              variant="outline"
-              size="sm"
-              className={KNOBS_RESET_BUTTON_CLASS}
+              {...knobResetButtonProps(t('readinessReset'), t('readinessLabel'))}
+              icon={<IconRefreshOutlineRegular />}
               disabled={!canEdit || readinessField.pending !== undefined || !readinessNumber.canReset}
-              aria-label={t('readinessReset')}
-              title={t('readinessReset')}
-              icon={<IconRefreshOutlineRegular size={14} />}
               onMouseDown={event => { event.preventDefault() }}
               onPointerDown={readinessNumber.preventBlurOnPointerDown}
               onClick={readinessNumber.resetToDefault}
