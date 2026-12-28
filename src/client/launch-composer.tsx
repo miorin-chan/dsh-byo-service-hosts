@@ -325,9 +325,11 @@ export const LAUNCH_COMPOSER_STYLES = `
   cursor: pointer;
 }
 
-.diu-panel button.dsh-bsh-placement-suggest:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3));
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  .diu-panel button.dsh-bsh-placement-suggest:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3));
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .diu-panel button.dsh-bsh-placement-suggest:focus-visible {
