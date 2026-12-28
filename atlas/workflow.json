@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "text": {
+    "en": "The agent runs long-lived services such as dev servers in an external terminal or process manager. Launches ask for confirmation by default. Automatic mode skips that step.",
+    "zh": "智能体会把开发服务器等常驻服务交给外部终端或进程管理器运行。启动前默认请你确认，设置为自动后会直接启动。",
+    "ja": "エージェントは開発サーバーなどを外部端末やプロセスマネージャーで実行します。既定では起動前に確認し、自動モードでは確認を省きます。",
+    "de": "Der Agent startet dauerhafte Dienste wie Entwicklungsserver in einem externen Terminal oder Prozessmanager. Standardmäßig fragt er vorher nach, im Automatikmodus entfällt die Rückfrage.",
+    "es": "El agente ejecuta servicios persistentes en un terminal o gestor de procesos externo. Por defecto pide confirmación antes de iniciar. En modo automático omite ese paso.",
+    "fr": "L’agent lance les services persistants dans un terminal ou un gestionnaire de processus externe. Il demande confirmation par défaut. Le mode automatique saute cette étape.",
+    "pt": "O agente executa serviços contínuos em um terminal ou gerenciador de processos externo. Por padrão, pede confirmação antes de iniciar. O modo automático pula essa etapa.",
+    "ru": "Агент запускает длительные службы во внешнем терминале или диспетчере процессов. По умолчанию он запрашивает подтверждение, а в автоматическом режиме пропускает этот шаг."
+  }
+}
