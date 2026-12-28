@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { subscribeSse } from '@miorin/dsh-http-bridge/client'
+import { mountPluginStyle } from '@miorin/dsh-client-micro-ui/style'
 import { PACKAGE_NAME, type ProposalStreamSnapshot } from '../lib/protocol.js'
 import { proposalEventsUrl, submitLaunchDecision } from './api.js'
 import { connectActivityHub, type ActivityItem, type ActivitySource } from './hub-client.js'
@@ -52,15 +53,7 @@ export function apply(ctx: Context): void {
     for (const listener of proposalListeners) listener()
   }
 
-  if (typeof document !== 'undefined') {
-    ctx.effect(() => {
-      const style = document.createElement('style')
-      style.dataset.plugin = NS
-      style.textContent = LAUNCH_COMPOSER_STYLES
-      document.head.appendChild(style)
-      return () => { style.remove() }
-    }, `${NS}: styles`)
-  }
+  ctx.effect(() => mountPluginStyle(NS, LAUNCH_COMPOSER_STYLES), `${NS}: styles`)
 
   const publishPending = ctx.uiSession.registerPendingInteraction<PendingServiceLaunch>(() => 0)
 
