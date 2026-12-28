@@ -22,9 +22,8 @@ import {
   KNOBS_RESET_BUTTON_CLASS,
   KnobRow,
   KnobsPanel,
-  knobsFeedbackKey,
-  knobsFeedbackTone,
-  useKnobSave,
+  useKnobField,
+  useKnobNumberDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
 import {
   DEFAULT_READINESS_WINDOW_MS,
@@ -105,8 +104,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
   const [hosts, setHosts] = useState<readonly HostStatusItem[]>([])
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [refreshingHosts, setRefreshingHosts] = useState(false)
-  const [readinessDraft, setReadinessDraft] = useState(String(DEFAULT_READINESS_WINDOW_MS))
-  const [readinessError, setReadinessError] = useState<string | undefined>(undefined)
 
   const modeId = useId()
   const hostId = useId()
@@ -119,7 +116,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
         if (controller.signal.aborted) return
         setSettings(response.settings)
         setHosts(response.hosts)
-        setReadinessDraft(String(response.settings.readinessWindowMs))
         setStatus('ready')
       },
       () => {
@@ -135,39 +131,48 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
       const updated = await api.saveSettings(patch)
       setSettings(updated.settings)
       setHosts(updated.hosts)
-      setReadinessDraft(String(updated.settings.readinessWindowMs))
       return true
     } catch {
       return false
     }
   }
 
-  const saveDecisionMode = useKnobSave<DecisionMode>(next => persistPatch({ decisionMode: next }))
-  const savePreferredHost = useKnobSave<string>(next => persistPatch({ preferredHost: next }))
-  const saveReadiness = useKnobSave<number>(next => persistPatch({ readinessWindowMs: next }))
-
-  const activeMode = saveDecisionMode.pending ?? settings.decisionMode
-  const activeHost = savePreferredHost.pending ?? settings.preferredHost
   const canEdit = status === 'ready'
   const sourceStatus = status === 'error' ? 'unavailable' : status
 
-  const modeFeedback = knobsFeedbackKey({
+  const modeField = useKnobField<DecisionMode>({
+    value: settings.decisionMode,
     status: sourceStatus,
     writable: true,
-    saving: saveDecisionMode.pending !== undefined,
-    failed: saveDecisionMode.failed,
+    save: next => persistPatch({ decisionMode: next }),
   })
-  const hostFeedback = knobsFeedbackKey({
+  const hostField = useKnobField<string>({
+    value: settings.preferredHost,
     status: sourceStatus,
     writable: true,
-    saving: savePreferredHost.pending !== undefined,
-    failed: savePreferredHost.failed,
+    save: next => persistPatch({ preferredHost: next }),
   })
-  const readinessFeedback = knobsFeedbackKey({
+  const readinessField = useKnobField<number>({
+    value: settings.readinessWindowMs,
     status: sourceStatus,
     writable: true,
-    saving: saveReadiness.pending !== undefined,
-    failed: saveReadiness.failed,
+    save: next => persistPatch({ readinessWindowMs: next }),
+  })
+  const readinessNumber = useKnobNumberDraft({
+    value: settings.readinessWindowMs,
+    defaultValue: DEFAULT_READINESS_WINDOW_MS,
+    canEdit: canEdit && !readinessField.disabled,
+    parse: raw => {
+      const trimmed = raw.trim()
+      if (trimmed === '') return undefined
+      const n = Number(trimmed)
+      return Number.isSafeInteger(n) && n >= MIN_READINESS_WINDOW_MS && n <= MAX_READINESS_WINDOW_MS
+        ? n
+        : undefined
+    },
+    onCommitValue: next => {
+      void readinessField.commit(next)
+    },
   })
 
   const modeOptions = useMemo<readonly SegmentedControlOption<DecisionMode>[]>(() => [
@@ -190,12 +195,12 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
     return items
   }, [hosts, t])
 
-  const selectedHostItem = hosts.find(item => item.id === activeHost)
-  const selectedHostLabel = activeHost === ''
+  const selectedHostItem = hosts.find(item => item.id === hostField.value)
+  const selectedHostLabel = hostField.value === ''
     ? t('preferredHostNone')
     : selectedHostItem !== undefined
       ? `${selectedHostItem.label} · ${t(availabilityKey(selectedHostItem.availability))}`
-      : activeHost
+      : hostField.value
 
   const refreshHosts = async (): Promise<void> => {
     if (refreshingHosts) return
@@ -210,21 +215,6 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
     }
   }
 
-  const commitReadiness = (): void => {
-    const parsed = Number(readinessDraft.trim())
-    if (
-      !Number.isSafeInteger(parsed)
-      || parsed < MIN_READINESS_WINDOW_MS
-      || parsed > MAX_READINESS_WINDOW_MS
-    ) {
-      setReadinessError(t('readinessInvalid'))
-      return
-    }
-    setReadinessError(undefined)
-    if (!canEdit || parsed === settings.readinessWindowMs) return
-    void saveReadiness.commit(parsed)
-  }
-
   return (
     <KnobsPanel
       scope={PACKAGE_NAME}
@@ -233,44 +223,39 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
       data-dsh-byo-service-hosts-settings=""
     >
       <KnobRow
-        aria-busy={saveDecisionMode.pending !== undefined || status === 'loading' || undefined}
+        aria-busy={modeField.busy || undefined}
         wrap="wide"
         title={t('decisionModeLabel')}
-        titleFor={`${modeId}-${activeMode}`}
-        indicator={(saveDecisionMode.pending !== undefined || status === 'loading') && <StateDot state="ongoing" size={12} />}
+        titleFor={`${modeId}-${modeField.value}`}
+        indicator={modeField.busy && <StateDot state="ongoing" size={12} />}
         description={t('decisionModeHint')}
         descriptionId={`${modeId}-help`}
         feedback={status === 'error'
           ? { id: `${modeId}-status`, text: t('hostsLoadError'), tone: 'alert' }
-          : modeFeedback === undefined
-            ? undefined
-            : { id: `${modeId}-status`, text: t(modeFeedback), tone: knobsFeedbackTone(modeFeedback) }}
+          : modeField.rowFeedback(t, `${modeId}-status`)}
         control={
           <SegmentedControl
             id={modeId}
             label={t('decisionModeLabel')}
-            value={activeMode}
+            value={modeField.value}
             options={modeOptions}
-            disabled={!canEdit || saveDecisionMode.pending !== undefined}
+            disabled={modeField.disabled}
             onChange={next => {
-              if (!canEdit || next === settings.decisionMode) return
-              void saveDecisionMode.commit(next)
+              void modeField.commit(next)
             }}
           />
         }
       />
 
       <KnobRow
-        aria-busy={savePreferredHost.pending !== undefined || refreshingHosts || status === 'loading' || undefined}
+        aria-busy={hostField.busy || refreshingHosts || undefined}
         title={t('preferredHostLabel')}
         titleFor={hostId}
-        indicator={(savePreferredHost.pending !== undefined || refreshingHosts || status === 'loading')
+        indicator={(hostField.busy || refreshingHosts)
           && <StateDot state="ongoing" size={12} />}
         description={t('preferredHostHint')}
         descriptionId={`${hostId}-help`}
-        feedback={hostFeedback === undefined
-          ? undefined
-          : { id: `${hostId}-status`, text: t(hostFeedback), tone: knobsFeedbackTone(hostFeedback) }}
+        feedback={hostField.rowFeedback(t, `${hostId}-status`)}
         control={
           <div className="dsh-bsh-host-control">
             <Menu
@@ -279,12 +264,11 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
               portal
               align="end"
               autoFocus
-              selectedId={activeHost}
+              selectedId={hostField.value}
               items={hostMenuItems}
               onSelect={next => {
                 setHostMenuOpen(false)
-                if (!canEdit || next === settings.preferredHost) return
-                void savePreferredHost.commit(next)
+                void hostField.commit(next)
               }}
               anchor={
                 <Button
@@ -317,54 +301,39 @@ function SettingsPanelBody({ t, api = DEFAULT_API }: Omit<SettingsPanelProps, 'v
       />
 
       <KnobRow
-        aria-busy={saveReadiness.pending !== undefined || status === 'loading' || undefined}
+        aria-busy={readinessField.busy || undefined}
         wrap="wide"
         title={t('readinessLabel')}
         titleFor={readinessId}
-        indicator={(saveReadiness.pending !== undefined || status === 'loading') && <StateDot state="ongoing" size={12} />}
+        indicator={readinessField.busy && <StateDot state="ongoing" size={12} />}
         description={t('readinessHint')}
         descriptionId={`${readinessId}-help`}
-        feedback={readinessError !== undefined
-          ? { id: `${readinessId}-status`, text: readinessError, tone: 'alert' }
-          : readinessFeedback === undefined
-            ? undefined
-            : { id: `${readinessId}-status`, text: t(readinessFeedback), tone: knobsFeedbackTone(readinessFeedback) }}
+        feedback={readinessNumber.invalid
+          ? { id: `${readinessId}-status`, text: t('readinessInvalid'), tone: 'alert' }
+          : readinessField.rowFeedback(t, `${readinessId}-status`)}
         control={
           <div className={KNOBS_INPUT_GROUP_CLASS}>
             <Input
+              {...readinessNumber.fieldProps}
               id={readinessId}
               className="dsh-bsh-readiness-input"
               inputMode="numeric"
               placeholder={`${MIN_READINESS_WINDOW_MS}–${MAX_READINESS_WINDOW_MS}`}
-              value={readinessDraft}
-              disabled={!canEdit || saveReadiness.pending !== undefined}
+              disabled={readinessField.disabled}
+              aria-invalid={readinessNumber.invalid || undefined}
               aria-describedby={`${readinessId}-help`}
-              onChange={event => {
-                setReadinessDraft(event.target.value)
-                setReadinessError(undefined)
-              }}
-              onBlur={commitReadiness}
-              onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  commitReadiness()
-                }
-              }}
             />
             <Button
               variant="outline"
               size="sm"
               className={KNOBS_RESET_BUTTON_CLASS}
-              disabled={!canEdit || settings.readinessWindowMs === DEFAULT_READINESS_WINDOW_MS}
+              disabled={!canEdit || readinessField.pending !== undefined || !readinessNumber.canReset}
               aria-label={t('readinessReset')}
               title={t('readinessReset')}
               icon={<IconRefreshOutlineRegular size={14} />}
               onMouseDown={event => { event.preventDefault() }}
-              onClick={() => {
-                setReadinessError(undefined)
-                setReadinessDraft(String(DEFAULT_READINESS_WINDOW_MS))
-                void saveReadiness.commit(DEFAULT_READINESS_WINDOW_MS)
-              }}
+              onPointerDown={readinessNumber.preventBlurOnPointerDown}
+              onClick={readinessNumber.resetToDefault}
             />
           </div>
         }
