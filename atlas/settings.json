@@ -2,7 +2,7 @@
   "version": 1,
   "owner": "@miorin/dsh-byo-service-hosts",
   "flags": {
-    "significantWorkflowChange": {
+    "workflowImpact": {
       "en": "The agent runs long-lived services such as dev servers in an external terminal or process manager. Launches ask for confirmation by default. Automatic mode skips that step.",
       "zh": "智能体会把开发服务器等常驻服务交给外部终端或进程管理器运行。启动前默认请你确认，设置为自动后会直接启动。",
       "ja": "エージェントは開発サーバーなどを外部端末やプロセスマネージャーで実行します。既定では起動前に確認し、自動モードでは確認を省きます。",
