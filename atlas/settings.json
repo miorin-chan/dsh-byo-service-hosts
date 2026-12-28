@@ -3,14 +3,14 @@
   "owner": "@miorin/dsh-byo-service-hosts",
   "flags": {
     "workflowImpact": {
-      "en": "The agent runs long-lived services such as dev servers in an external terminal or process manager. Launches ask for confirmation by default. Automatic mode skips that step.",
-      "zh": "智能体会把开发服务器等常驻服务交给外部终端或进程管理器运行。启动前默认请你确认，设置为自动后会直接启动。",
-      "ja": "エージェントは開発サーバーなどを外部端末やプロセスマネージャーで実行します。既定では起動前に確認し、自動モードでは確認を省きます。",
-      "de": "Der Agent startet dauerhafte Dienste wie Entwicklungsserver in einem externen Terminal oder Prozessmanager. Standardmäßig fragt er vorher nach, im Automatikmodus entfällt die Rückfrage.",
-      "es": "El agente ejecuta servicios persistentes en un terminal o gestor de procesos externo. Por defecto pide confirmación antes de iniciar. En modo automático omite ese paso.",
-      "fr": "L’agent lance les services persistants dans un terminal ou un gestionnaire de processus externe. Il demande confirmation par défaut. Le mode automatique saute cette étape.",
-      "pt": "O agente executa serviços contínuos em um terminal ou gerenciador de processos externo. Por padrão, pede confirmação antes de iniciar. O modo automático pula essa etapa.",
-      "ru": "Агент запускает длительные службы во внешнем терминале или диспетчере процессов. По умолчанию он запрашивает подтверждение, а в автоматическом режиме пропускает этот шаг."
+      "en": "Long-lived services such as dev servers run in an external program such as tmux or PM2, which you need to install first. They keep running after you disable the plugin or restart DSH.",
+      "zh": "开发服务器等常驻服务改由 tmux、PM2 等外部程序运行，需先装好其中一种。停用插件或重启 DSH 后，服务仍会运行。",
+      "ja": "開発サーバーなどの常駐サービスは、tmux や PM2 などの外部プログラムで実行します。いずれかを先にインストールしておく必要があります。プラグインを無効にしたり DSH を再起動したりしても、サービスは動き続けます。",
+      "de": "Dauerhafte Dienste wie Entwicklungsserver laufen in einem externen Programm wie tmux oder PM2, das bereits installiert sein muss. Sie laufen weiter, auch wenn Sie das Plugin deaktivieren oder DSH neu starten.",
+      "es": "Los servicios persistentes, como los servidores de desarrollo, se ejecutan en un programa externo como tmux o PM2, que debe instalar antes. Siguen activos aunque desactive el complemento o reinicie DSH.",
+      "fr": "Les services persistants, comme les serveurs de développement, s’exécutent dans un programme externe tel que tmux ou PM2, à installer au préalable. Ils continuent de tourner après la désactivation du plugin ou le redémarrage de DSH.",
+      "pt": "Serviços contínuos, como servidores de desenvolvimento, rodam em um programa externo como tmux ou PM2, que você precisa instalar antes. Eles continuam ativos mesmo que você desative o plug-in ou reinicie o DSH.",
+      "ru": "Длительно работающие службы, например серверы разработки, запускаются во внешней программе вроде tmux или PM2. Её нужно установить заранее. Службы продолжают работать после отключения плагина или перезапуска DSH."
     }
   },
   "items": [
