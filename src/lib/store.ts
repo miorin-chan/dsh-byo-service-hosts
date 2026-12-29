@@ -8,6 +8,7 @@
  */
 
 import type { Domain, DomainFacility, KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { createSerialWriteQueue, type SerialWriteQueue } from '@miorin/dsh-plugin-knobs-ui/host'
 import { z } from 'zod'
 import type { DecisionMode, RuntimeSettings } from './protocol.js'
 
@@ -90,11 +91,14 @@ export class ServiceStore {
   private domain: Domain<typeof DOMAIN_SPEC> | undefined
   private workspacesTable: KvTable<string, WorkspaceRecord> | undefined
   private metaTable: KvTable<string, SettingsOverride> | undefined
-  private writeChain: Promise<void> = Promise.resolve()
+  private readonly writeQueue: SerialWriteQueue
   private readonly warn: (message: string) => void
 
   constructor(warn: (message: string) => void = () => {}) {
     this.warn = warn
+    this.writeQueue = createSerialWriteQueue(error => {
+      this.warn(`storage write failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
   }
 
   /** Attach to DSH's `storageDomain` and return a disposer that flushes writes and closes the domain. */
@@ -124,7 +128,7 @@ export class ServiceStore {
     }
 
     return async () => {
-      await this.writeChain
+      await this.writeQueue.flush()
       if (this.domain === opened) {
         this.domain = undefined
         this.workspacesTable = undefined
@@ -139,11 +143,7 @@ export class ServiceStore {
   }
 
   private enqueueWrite(op: () => Promise<void>): Promise<void> {
-    const next = this.writeChain.then(op).catch(error => {
-      this.warn(`storage write failed: ${error instanceof Error ? error.message : String(error)}`)
-    })
-    this.writeChain = next
-    return next
+    return this.writeQueue.enqueue(op)
   }
 
   getWorkspace(workspaceKey: string, workspacePath: string): WorkspaceRecord {

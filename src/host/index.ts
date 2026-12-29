@@ -27,6 +27,7 @@ import {
   registerFetchRoutes,
   type JsonBodyFailure,
 } from '@miorin/dsh-http-bridge/host'
+import { softAttachStorageDomain } from '@miorin/dsh-plugin-knobs-ui/host'
 import { LaunchProposalBroker } from '../lib/broker.js'
 import { normalizeConfig } from '../lib/config.js'
 import type { CommandExecutionResult, SubprocessRunner } from '../lib/driver.js'
@@ -207,28 +208,33 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     broker.dispose()
   }, `${PLUGIN_ID}: proposal broker`)
 
-  let storageReady: Promise<void> = Promise.resolve()
-  ctx.inject(['storageDomain'], scope => {
-    let disposed = false
-    let detach: (() => Promise<void>) | undefined
-    const opening = store.attach(scope.storageDomain).then(async fn => {
-      if (disposed) {
-        await fn()
-        return
+  const hasStorageDomain = typeof (ctx as { get?: (name: string) => unknown }).get === 'function'
+    && ctx.get('storageDomain') !== undefined
+  let resolveInitialStorage: (() => void) | undefined
+  let storageReady: Promise<void> = hasStorageDomain
+    ? new Promise<void>(resolve => { resolveInitialStorage = resolve })
+    : Promise.resolve()
+  const storageAttachment = softAttachStorageDomain(ctx, {
+    label: `${PLUGIN_ID}: storage`,
+    attach: async facility => {
+      const opening = store.attach(facility)
+      if (resolveInitialStorage === undefined) {
+        storageReady = opening.then(() => {}, () => {})
       }
-      detach = fn
-    })
-    storageReady = opening
-    scope.effect(() => async () => {
-      disposed = true
-      await opening
-      if (detach !== undefined) {
-        const fn = detach
-        detach = undefined
-        await fn()
+      try {
+        return await opening
+      } finally {
+        resolveInitialStorage?.()
+        resolveInitialStorage = undefined
       }
-    }, `${PLUGIN_ID}: storage`)
+    },
+    onError: error => {
+      resolveInitialStorage?.()
+      resolveInitialStorage = undefined
+      warn(`storageDomain lifecycle error: ${error instanceof Error ? error.message : String(error)}`)
+    },
   })
+  ctx.effect(() => () => storageAttachment.dispose(), `${PLUGIN_ID}: storage`)
 
   ctx.inject(['connection'], scope => {
     registerFetchRoutes(scope, [
