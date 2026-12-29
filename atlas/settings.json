@@ -15,9 +15,29 @@
   },
   "items": [
     {
-      "id": "detail",
-      "control": "detail",
-      "group": "@miorin/dsh-atlas-profile#assistant",
+      "id": "enabled",
+      "control": "switch",
+      "group": "@miorin/dsh-atlas-profile#agents",
+      "surface": [
+        "chat",
+        "pages"
+      ],
+      "keywords": {
+        "en": [
+          "tmux",
+          "wezterm",
+          "pm2",
+          "daemon",
+          "dev server"
+        ],
+        "zh": [
+          "开发服务器",
+          "常驻进程",
+          "终端托管",
+          "tmux",
+          "pm2"
+        ]
+      },
       "title": {
         "de": "Eigene Dienst-Hosts",
         "en": "BYO service hosts",
@@ -27,7 +47,41 @@
         "pt": "Hosts de serviços próprios",
         "ru": "Свои хосты сервисов",
         "zh": "自定义服务宿主"
-      }
+      },
+      "options": [
+        {
+          "id": "on",
+          "label": {
+            "de": "Ein",
+            "en": "On",
+            "es": "Activado",
+            "fr": "Activé",
+            "ja": "オン",
+            "pt": "Ativado",
+            "ru": "Вкл.",
+            "zh": "开启"
+          },
+          "target": {
+            "enabled": true
+          }
+        },
+        {
+          "id": "off",
+          "label": {
+            "de": "Aus",
+            "en": "Off",
+            "es": "Desactivado",
+            "fr": "Désactivé",
+            "ja": "オフ",
+            "pt": "Desativado",
+            "ru": "Выкл.",
+            "zh": "关闭"
+          },
+          "target": {
+            "enabled": false
+          }
+        }
+      ]
     }
   ]
 }
