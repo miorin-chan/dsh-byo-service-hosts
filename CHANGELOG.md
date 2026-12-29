@@ -2,6 +2,13 @@
 
 All notable changes to `@miorin/dsh-byo-service-hosts` are documented in this file.
 
+## 0.1.5 — 2026-12-29
+
+- Expose switch control in atlas settings.
+- Adopt shared storageDomain lifecycle helpers.
+- Mount styles via shared mountPluginStyle.
+- Wrap placement suggest hover style in hover media query.
+
 ## 0.1.4 — 2026-12-28
 
 - Discover `tmux` sessions, including their non-ASCII names and paths, when DSH runs without a UTF-8 locale.

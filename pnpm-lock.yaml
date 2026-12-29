@@ -70,8 +70,8 @@ importers:
         specifier: 0.1.1
         version: 0.1.1(react@19.3.1)
       '@miorin/dsh-client-micro-ui':
-        specifier: link:../../packages/dsh-client-micro-ui
-        version: link:../../packages/dsh-client-micro-ui
+        specifier: 0.1.2
+        version: 0.1.2(react@19.3.1)
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0
@@ -79,8 +79,8 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(react@19.3.1)
       '@miorin/dsh-plugin-knobs-ui':
-        specifier: link:../../packages/dsh-plugin-knobs-ui
-        version: link:../../packages/dsh-plugin-knobs-ui
+        specifier: 0.1.6
+        version: 0.1.6(react@19.3.1)
       '@miorin/dsh-plugin-test-kit':
         specifier: 0.1.1
         version: 0.1.1(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -530,6 +530,15 @@ packages:
       react:
         optional: true
 
+  '@miorin/dsh-client-micro-ui@0.1.2':
+    resolution: {integrity: sha512-y2R2fa/HA51eoxfhWe0wISaIn7ns4dpfvMXDZlONDe6+gkDKTAolVWcgZJcHztxHSjY7eKhcPPn6+ANtfrxm+Q==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+
   '@miorin/dsh-http-bridge@0.1.0':
     resolution: {integrity: sha512-02V5r4sP9oNd2WmQR5/uyxKd7ELdz9Uxl+L5OWKJ/TNdgC2UanCP/M84tb4YtSypHdslyPAENYVCMyljLRbv0g==}
     engines: {node: ^22.18.0 || >=24.11.0}
@@ -539,6 +548,12 @@ packages:
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: ^19.0.0
+
+  '@miorin/dsh-plugin-knobs-ui@0.1.6':
+    resolution: {integrity: sha512-J0ZP5iR2wReoKLzn0Yr7x6jxiNRqlUySh6eZmfWsmMrsvr/+ARHu+Jnm2fzraD1YoffZmSCecE46verEJn0OPg==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
 
   '@miorin/dsh-plugin-test-kit@0.1.1':
     resolution: {integrity: sha512-Z8hPOPGpqEduHSn3h7n851kIoI0dJ/kKlLwrVip0tXayaO5edR/rmcKE1qwt48yhg9zJpQcrj6oYFEgCHxn2JQ==}
@@ -1084,9 +1099,17 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
 
+  '@miorin/dsh-client-micro-ui@0.1.2(react@19.3.1)':
+    optionalDependencies:
+      react: 19.3.1
+
   '@miorin/dsh-http-bridge@0.1.0': {}
 
   '@miorin/dsh-interaction-ui@0.1.0(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
+  '@miorin/dsh-plugin-knobs-ui@0.1.6(react@19.3.1)':
     dependencies:
       react: 19.3.1
 
