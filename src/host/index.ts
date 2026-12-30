@@ -50,7 +50,8 @@ import { SYSTEM_PROMPT_SECTION, buildSystemPromptGuidance, createTools } from '.
 export const name = PLUGIN_ID
 
 /** Required Host services before `apply` runs. */
-export const inject = ['tools', 'subprocess', 'workingDirectory', 'agents', 'systemPrompt']
+export const inject = ['tools', 'subprocess', 'workingDirectory', 'agents', 'systemPrompt'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'inject' | 'logger' | 'on'>
 
 const STDOUT_MAX_BYTES = 131_072
 const STDERR_MAX_BYTES = 65_536
@@ -184,7 +185,7 @@ function parseSettingsPatch(raw: unknown): Partial<RuntimeSettings> {
   return patch
 }
 
-export function apply(ctx: Context, rawConfig?: unknown): void {
+export function apply(ctx: PluginContext, rawConfig?: unknown): void {
   const warn = (message: string): void => {
     const line = `${PLUGIN_ID}: ${message}`
     try {
@@ -236,7 +237,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   })
   ctx.effect(() => () => storageAttachment.dispose(), `${PLUGIN_ID}: storage`)
 
-  ctx.inject(['connection'], scope => {
+  ctx.inject(['connection'], (scope: Pick<Context, 'connection' | 'effect'>) => {
     registerFetchRoutes(scope, [
       {
         path: PROPOSALS_EVENTS_PATH,

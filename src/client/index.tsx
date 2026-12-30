@@ -28,7 +28,8 @@ import { NS, labels } from './locales.js'
 import { SettingsPanel } from './settings.js'
 
 /** Required Client services before `apply` runs. */
-export const inject = ['locale', 'slots', 'uiSession']
+export const inject = ['locale', 'slots', 'uiSession'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'inject'>
 
 const CONFIG_SLOT = 'plugins.bundle.config'
 
@@ -43,7 +44,7 @@ interface OptionalUiWorkspaceService {
   openSession?(sessionId: string): void
 }
 
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, labels), `${NS}: locale`)
 
   const views = createProposalViews()
