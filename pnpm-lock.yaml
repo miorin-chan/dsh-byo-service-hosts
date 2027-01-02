@@ -69,9 +69,6 @@ importers:
       '@miorin/dsh-activity-bus':
         specifier: 0.1.1
         version: 0.1.1(react@19.3.1)
-      '@miorin/dsh-client-micro-ui':
-        specifier: 0.1.2
-        version: 0.1.2(react@19.3.1)
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0
@@ -84,6 +81,9 @@ importers:
       '@miorin/dsh-plugin-test-kit':
         specifier: 0.1.1
         version: 0.1.1(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@miorin/workbench-ui':
+        specifier: 0.1.1
+        version: 0.1.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -530,15 +530,6 @@ packages:
       react:
         optional: true
 
-  '@miorin/dsh-client-micro-ui@0.1.2':
-    resolution: {integrity: sha512-y2R2fa/HA51eoxfhWe0wISaIn7ns4dpfvMXDZlONDe6+gkDKTAolVWcgZJcHztxHSjY7eKhcPPn6+ANtfrxm+Q==}
-    engines: {node: ^22.18.0 || >=24.11.0}
-    peerDependencies:
-      react: ^18.3.0 || ^19.0.0
-    peerDependenciesMeta:
-      react:
-        optional: true
-
   '@miorin/dsh-http-bridge@0.1.0':
     resolution: {integrity: sha512-02V5r4sP9oNd2WmQR5/uyxKd7ELdz9Uxl+L5OWKJ/TNdgC2UanCP/M84tb4YtSypHdslyPAENYVCMyljLRbv0g==}
     engines: {node: ^22.18.0 || >=24.11.0}
@@ -565,6 +556,18 @@ packages:
     peerDependenciesMeta:
       jsdom:
         optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
+
+  '@miorin/workbench-ui@0.1.1':
+    resolution: {integrity: sha512-mZV4gzy9XYtUdIqiWm0A/FZShh5FtH/gtXNbFh9SqBLbqTgEXZUaqUZZpoUV0LMz4SYCsGecuZy3J+Hlzi+bFw==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+      react-dom: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
       react:
         optional: true
       react-dom:
@@ -1099,10 +1102,6 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
 
-  '@miorin/dsh-client-micro-ui@0.1.2(react@19.3.1)':
-    optionalDependencies:
-      react: 19.3.1
-
   '@miorin/dsh-http-bridge@0.1.0': {}
 
   '@miorin/dsh-interaction-ui@0.1.0(react@19.3.1)':
@@ -1116,6 +1115,11 @@ snapshots:
   '@miorin/dsh-plugin-test-kit@0.1.1(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     optionalDependencies:
       jsdom: 26.1.0
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
+  '@miorin/workbench-ui@0.1.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
