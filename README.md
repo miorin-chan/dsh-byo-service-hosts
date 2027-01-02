@@ -28,7 +28,7 @@ For source builds, first run `pnpm --dir ../../packages/dsh-interaction-ui insta
 and `pnpm --dir ../../packages/dsh-interaction-ui run build`.
 The packaged client includes the shared components.
 Run `pnpm install` in this directory to install dependencies and build `index.js`, `client.js`, and `lib/*.js`,
-then run `npm run check` to verify unit tests, TypeScript types, build freshness, and DSH version pins.
+then run `pnpm run check` to verify unit tests, TypeScript types, build freshness, and DSH version pins.
 
 In DeepSeek Harness **Plugins** > **Add plugin**, select this directory or install it via `install_bundle`.
 Disabling the plugin unloads its tools, routes, and UI cleanly without stopping services already running

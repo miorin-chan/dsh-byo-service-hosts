@@ -26,7 +26,7 @@
 从源码构建时，在插件目录先运行 `pnpm --dir ../../packages/dsh-interaction-ui install --frozen-lockfile`
 和 `pnpm --dir ../../packages/dsh-interaction-ui run build`。
 打包后的客户端已包含共享组件。在本目录运行 `pnpm install` 安装依赖并生成 `index.js`、`client.js` 与 `lib/*.js`，
-随后运行 `npm run check` 校验单元测试、类型检查、产物一致性与 DSH 版本钉住。
+随后运行 `pnpm run check` 校验单元测试、类型检查、产物一致性与 DSH 版本钉住。
 
 在 DeepSeek Harness 中打开 **插件** > **添加插件** 选择本目录，或通过 `install_bundle` 安装。
 在插件列表中停用本插件会彻底卸载工具、路由与前端插槽，同时不会误杀外部宿主中已在运行的服务。
